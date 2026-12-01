@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+[[ $# -eq 2 && $1 == "shell" && $2 == "selectedBackground" ]]
+[[ ${OMARCHY_SHELL_IPC_TIMEOUT:-} == "0.5s" ]]
+printf '%s\n' "$*" >>"$TEST_SHELL_LOG"
+[[ -z ${TEST_SHELL_FAIL:-} ]] || exit 1
+printf '%s\n' "${TEST_SELECTED_BACKGROUND:-}"

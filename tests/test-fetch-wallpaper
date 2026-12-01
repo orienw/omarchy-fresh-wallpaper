@@ -15,8 +15,10 @@ use_case() {
   export XDG_CACHE_HOME="$TEST_TMP/$name/cache"
   export XDG_STATE_HOME="$TEST_TMP/$name/state"
   export TEST_APPLY_LOG="$TEST_TMP/$name/applied.log"
+  export TEST_SHELL_LOG="$TEST_TMP/$name/shell.log"
   unset TEST_BING_FIXTURE TEST_BING_OLDER_FIXTURE TEST_FAIL_OLDER_ARCHIVE TEST_FAIL_UHD \
-    TEST_IMAGE_URL_LOG TEST_IMAGE_FIXTURE TEST_OFFLINE TEST_OVERSIZE_IMAGE
+    TEST_IMAGE_URL_LOG TEST_IMAGE_FIXTURE TEST_OFFLINE TEST_OVERSIZE_IMAGE \
+    TEST_SELECTED_BACKGROUND TEST_SHELL_FAIL
   mkdir -p "$(dirname "$TEST_APPLY_LOG")"
   : >"$TEST_APPLY_LOG"
 }
@@ -543,6 +545,11 @@ for outside in large.jpg small.mp4; do
   ln -sfn -- "$TEST_TMP/status/$outside" "$TEST_TMP/status/background"
   jq -e '.hasBackground and .hasExternal' >/dev/null <<<"$(status)"
 done
+# Only Omarchy's own link asks the shell for a pending selection.
+if [[ -e $TEST_SHELL_LOG ]]; then
+  printf 'status asked the shell about a link Omarchy does not use\n' >&2
+  exit 1
+fi
 
 # The saved wallpaper has a high-DPI companion in the cache, which Qt could load
 # in its place. The status reports the wallpaper as cached without naming it.
@@ -573,6 +580,50 @@ jq -e --arg path "$(jq -r '.path' <<<"$saved")" \
   '.current.path == $path and .recentCount == 1 and .wallpaper == "" and (.cached | not) and .hasBackground and .hasExternal' \
   >/dev/null <<<"$(fetch --status --background "$TEST_FIXTURE_DIR/wallpaper.jpg")"
 [[ ! -e $XDG_CACHE_HOME ]]
+
+# Omarchy 4.6 moves its background link only once the transition allows it, so
+# the wallpaper just applied can still be the shell's pending selection.
+use_case pending-selection
+pending_home="$TEST_TMP/pending-selection/home"
+desktop_link="$pending_home/.local/state/omarchy/current/background"
+mkdir -p "${desktop_link%/*}"
+on_desktop() {
+  HOME=$pending_home fetch "$@" --background "$desktop_link"
+}
+picks=()
+for pick in 1 2; do
+  picks+=("$(PATH="$TEST_TMP/full-passes/bin:$PATH" fetch | jq -r '.path')")
+done
+export TEST_SELECTED_BACKGROUND=${picks[1]}
+ln -sfn -- "$TEST_FIXTURE_DIR/wallpaper.jpg" "$desktop_link"
+if ! jq -e '.hasBackground and (.hasExternal | not)' >/dev/null <<<"$(on_desktop --status)"; then
+  printf 'status reported a pending wallpaper as another background\n' >&2
+  exit 1
+fi
+rm -- "$desktop_link"
+jq -e '.hasBackground and (.hasExternal | not)' >/dev/null <<<"$(on_desktop --status)"
+export TEST_SHELL_FAIL=1
+jq -e '(.hasBackground | not) and (.hasExternal | not)' >/dev/null <<<"$(on_desktop --status)"
+ln -sfn -- "$TEST_FIXTURE_DIR/wallpaper.jpg" "$desktop_link"
+jq -e '.hasBackground and .hasExternal' >/dev/null <<<"$(on_desktop --status)"
+unset TEST_SHELL_FAIL
+# Another selection, an older shell's error, or no answer leaves the link in charge.
+for answer in "$TEST_FIXTURE_DIR/wallpaper.jpg" "Function not found: selectedBackground" ""; do
+  TEST_SELECTED_BACKGROUND=$answer
+  jq -e '.hasBackground and .hasExternal' >/dev/null <<<"$(on_desktop --status)"
+done
+# A link that already names the wallpaper needs no answer.
+ln -sfn -- "${picks[1]}" "$desktop_link"
+asked=$(wc -l <"$TEST_SHELL_LOG")
+jq -e '.hasBackground and (.hasExternal | not)' >/dev/null <<<"$(on_desktop --status)"
+[[ $(wc -l <"$TEST_SHELL_LOG") -eq $asked ]]
+# Previous while the link lags goes back one, not to the wallpaper just applied.
+ln -sfn -- "$TEST_FIXTURE_DIR/wallpaper.jpg" "$desktop_link"
+TEST_SELECTED_BACKGROUND=${picks[1]}
+if [[ $(on_desktop --previous | jq -r '.path') != "${picks[0]}" ]]; then
+  printf 'Previous restored the pending wallpaper instead of going back\n' >&2
+  exit 1
+fi
 
 # A download never lands inside a directory that a cache symlink points to.
 use_case linked-download
