@@ -18,7 +18,7 @@ use_case() {
   export TEST_SHELL_LOG="$TEST_TMP/$name/shell.log"
   unset TEST_BING_FIXTURE TEST_BING_OLDER_FIXTURE TEST_FAIL_OLDER_ARCHIVE TEST_FAIL_UHD \
     TEST_IMAGE_URL_LOG TEST_IMAGE_FIXTURE TEST_OFFLINE TEST_OVERSIZE_IMAGE \
-    TEST_SELECTED_BACKGROUND TEST_SHELL_FAIL
+    TEST_APPLY_MTIME_LOG TEST_SELECTED_BACKGROUND TEST_SHELL_FAIL
   mkdir -p "$(dirname "$TEST_APPLY_LOG")"
   : >"$TEST_APPLY_LOG"
 }
@@ -624,6 +624,37 @@ if [[ $(on_desktop --previous | jq -r '.path') != "${picks[0]}" ]]; then
   printf 'Previous restored the pending wallpaper instead of going back\n' >&2
   exit 1
 fi
+
+# The wallpaper is marked used before Omarchy reads it, so its modification time
+# does not change under a desktop that has just decoded it. Backdating it first
+# keeps the check independent of timestamp granularity.
+backdate() {
+  touch -h -d @0 -- "$1"
+  backdated=$(stat -Lc '%y' -- "$1")
+}
+marked_before_apply() {
+  local seen
+  seen=$(tail -n 1 "$TEST_APPLY_MTIME_LOG")
+  if [[ $seen == "$backdated" || $seen != "$(stat -Lc '%y' -- "$1")" ]]; then
+    printf '%s did not mark the wallpaper used before Omarchy read it\n' "$2" >&2
+    exit 1
+  fi
+}
+use_case apply-mtime
+export TEST_BING_FIXTURE=bing-single.json
+export TEST_APPLY_MTIME_LOG="$TEST_TMP/apply-mtime/mtime.log"
+applied=$(fetch | jq -r '.path')
+backdate "$applied"
+[[ $(fetch | jq -r '.path') == "$applied" ]]
+marked_before_apply "$applied" 'A change'
+unset TEST_BING_FIXTURE
+picks=()
+for pick in 1 2; do
+  picks+=("$(PATH="$TEST_TMP/full-passes/bin:$PATH" fetch | jq -r '.path')")
+done
+backdate "${picks[0]}"
+[[ $(fetch --previous | jq -r '.path') == "${picks[0]}" ]]
+marked_before_apply "${picks[0]}" 'Previous'
 
 # A download never lands inside a directory that a cache symlink points to.
 use_case linked-download

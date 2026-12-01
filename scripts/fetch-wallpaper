@@ -506,8 +506,10 @@ if (( PREVIOUS )); then
   image_path=$(jq -r '.path' <<<"$result")
   stage_state "$RECENT_FILE" "$next_recent"
   stage_state "$CURRENT_FILE" "$result"
-  omarchy theme bg set "$image_path" 8<&- 9<&-
+  # Mark it used before Omarchy reads it: 4.6 matches the desktop's decoded copy
+  # to the lock screen by modification time.
   touch -h -- "$CACHE_FILES/${image_path##*/}"
+  omarchy theme bg set "$image_path" 8<&- 9<&-
   commit_state
   printf '%s\n' "$result"
   exit 0
@@ -661,8 +663,10 @@ if (( APPLY )); then
   stage_state "$RECENT_FILE" "$next_recent"
   stage_state "$CURRENT_FILE" "$result"
   stage_state "$HISTORY_FILE" "$next_history"
-  omarchy theme bg set "$image_path" 8<&- 9<&-
+  # Mark it used before Omarchy reads it: 4.6 matches the desktop's decoded copy
+  # to the lock screen by modification time.
   touch -h -- "$CACHE_FILES/${image_path##*/}"
+  omarchy theme bg set "$image_path" 8<&- 9<&-
   commit_state
 
   mapfile -d '' -t protected_paths < <(jq -j '.[] | .path + "\u0000"' <<<"$next_recent")

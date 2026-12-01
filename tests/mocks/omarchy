@@ -8,3 +8,6 @@ if [[ -n ${TEST_APPLY_STARTED:-} ]]; then
   sleep "${TEST_APPLY_DELAY:-0}"
 fi
 printf '%s\n' "$4" >>"$TEST_APPLY_LOG"
+if [[ -n ${TEST_APPLY_MTIME_LOG:-} ]]; then
+  stat -Lc '%y' -- "$4" >>"$TEST_APPLY_MTIME_LOG"
+fi
