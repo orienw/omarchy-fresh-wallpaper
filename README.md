@@ -152,7 +152,13 @@ Update the installed plugin from its Git repository:
 omarchy plugin update io.github.orienw.fresh-wallpaper
 ```
 
-Omarchy shows the incoming changes before updating, validates the plugin, and reloads it. With **Change on start** left at its default Off setting, the plugin resumes the existing schedule. An overdue change or recovery of a missing cached wallpaper can still start an update after reload.
+Omarchy shows the incoming changes before updating and validates the plugin. Then restart the Omarchy shell so the new version runs:
+
+```sh
+omarchy restart shell
+```
+
+Omarchy also reloads the plugin on its own, but [that reload keeps running the old version's scheduler, panel, and bar code](https://github.com/omacom/omarchy/issues/21053) until the shell restarts. With **Change on start** left at its default Off setting, the plugin resumes the existing schedule. An overdue change or recovery of a missing cached wallpaper can still start an update after the restart.
 
 ## Remove
 
