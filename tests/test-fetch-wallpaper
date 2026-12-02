@@ -143,12 +143,19 @@ export TEST_FAIL_OLDER_ARCHIVE=1
 newest_only=$(fetch --no-apply)
 jq -e '.urlbase | test("OlderWallpaper") | not' >/dev/null <<<"$newest_only"
 
+# The shell treats this exit as nothing to restore rather than a failure.
+expect_nothing_to_restore() {
+  local status=0
+  fetch --previous >/dev/null 2>&1 || status=$?
+  if [[ $status -ne 66 ]]; then
+    printf '%s: Previous exited %s, expected 66\n' "$1" "$status" >&2
+    exit 1
+  fi
+}
+
 use_case previous
 export TEST_BING_OLDER_FIXTURE=bing-older.json
-if fetch --previous >/dev/null 2>&1; then
-  printf 'previous without an earlier wallpaper unexpectedly succeeded\n' >&2
-  exit 1
-fi
+expect_nothing_to_restore 'previous without an earlier wallpaper'
 if fetch --previous --no-apply >/dev/null 2>&1; then
   printf 'previous without applying unexpectedly succeeded\n' >&2
   exit 1
@@ -163,10 +170,7 @@ jq -e '.applied == true and (.title | length) > 0' >/dev/null <<<"$back"
 [[ $(tail -n 1 "$TEST_APPLY_LOG") == "${picks[1]}" ]]
 [[ $(jq -r '.path' "$XDG_STATE_HOME/omarchy/fresh-wallpaper/current.json") == "${picks[1]}" ]]
 [[ $(fetch --previous | jq -r '.path') == "${picks[0]}" ]]
-if fetch --previous >/dev/null 2>&1; then
-  printf 'previous went past the oldest wallpaper\n' >&2
-  exit 1
-fi
+expect_nothing_to_restore 'previous past the oldest wallpaper'
 [[ $(wc -l <"$TEST_APPLY_LOG") -eq 5 ]]
 
 for pick in 1 2; do
@@ -195,9 +199,8 @@ for count in 2 1; do
   if (( count == 2 )); then
     [[ $(fetch --previous | jq -r '.path') == "$(jq -r '.[1]' <<<"$expected")" ]]
     [[ $(jq 'length' "$state_dir/recent.json") -eq 1 ]]
-  elif fetch --previous >/dev/null 2>&1; then
-    printf 'Previous restored the only wallpaper when it was already showing\n' >&2
-    exit 1
+  else
+    expect_nothing_to_restore 'Previous with the only wallpaper already showing'
   fi
 done
 
@@ -248,10 +251,7 @@ for expected in 2 1 0; do
     exit 1
   fi
 done
-if fetch --previous >/dev/null 2>&1; then
-  printf 'previous went past the first wallpaper\n' >&2
-  exit 1
-fi
+expect_nothing_to_restore 'previous past the first wallpaper'
 
 use_case concurrent
 picks=()
@@ -391,10 +391,11 @@ mkdir -p "$outside"
 refresh() {
   PATH="$TEST_TMP/full-passes/bin:$PATH" fetch >/dev/null
 }
+# Untrusted state counts as no history, so there is nothing to restore.
 previous_rejects() {
   local status=0
   timeout 20 "$PROJECT_DIR/scripts/fetch-wallpaper" --previous --background "$XDG_STATE_HOME/background" >/dev/null 2>&1 || status=$?
-  if (( status != 1 )); then
+  if (( status != 66 )); then
     printf 'Previous exited %s with %s\n' "$status" "$1" >&2
     exit 1
   fi

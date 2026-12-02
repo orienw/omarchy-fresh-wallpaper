@@ -371,13 +371,18 @@ ShellRoot {
         }
       }
       service.retryAfterMs = 0
-      service.recentCount = 1
+      service.recentCount = 0
       if (service.previousAvailable || service.startPrevious().indexOf("error:") !== 0) {
-        root.fail("Previous started without an earlier wallpaper")
+        root.fail("Previous started without any history")
         return
       }
       service.lastTrigger = "previous"
       service.failureNotified = false
+      service.processExited(66)
+      if (service.lastError !== "" || service.retryAfterMs !== 0 || service.failureNotified) {
+        root.fail("Previous with nothing earlier to restore asked for attention")
+        return
+      }
       service.processExited(1)
       if (service.lastError === "" || service.retryAfterMs !== 0 || service.failureNotified) {
         root.fail("a failed Previous queued a retry or notification")
@@ -411,8 +416,14 @@ ShellRoot {
         return
       }
       service.recentCount = 1
-      if (!service.previousAvailable || service.startPrevious() !== "started") {
+      if (!service.previousAvailable) {
         root.fail("an outside background did not enable Previous with one wallpaper")
+        return
+      }
+      // The status can predate an outside background, so the helper decides.
+      service.hasExternalBackground = false
+      if (service.startPrevious() !== "started") {
+        root.fail("Previous with one wallpaper did not leave the decision to the helper")
         return
       }
       previousTimer.start()

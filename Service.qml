@@ -308,7 +308,9 @@ Item {
   function startPrevious() {
     if (!initialized || sourceDir === "") return "not ready"
     if (fetchProcess.running) return "already running"
-    if (!previousAvailable) return "error: no previous wallpaper is available"
+    // Only an empty history settles it here. The desktop can move to another
+    // background without the service hearing of it, so the helper decides the rest.
+    if (recentCount === 0) return "error: no previous wallpaper is available"
     return runHelper("previous", ["--previous", "--background", currentBackgroundLink])
   }
 
@@ -357,7 +359,8 @@ Item {
   function processExited(exitCode) {
     if (exitCode === 124) fetchError = "Wallpaper update timed out"
     if (exitCode === 0) processSucceeded()
-    else if (lastTrigger === "previous") updateError = errorDetail(fetchError)
+    // 66 means Previous had nothing earlier to restore, which needs no attention.
+    else if (lastTrigger === "previous") updateError = exitCode === 66 ? "" : errorDetail(fetchError)
     else if (exitCode === 75 && !isUserTrigger(lastTrigger)) processDeferred()
     else processFailed(fetchError || "Wallpaper update failed with exit code " + exitCode)
     // Even a failed run may have saved state before it stopped.

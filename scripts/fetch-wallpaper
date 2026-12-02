@@ -45,6 +45,13 @@ network_unavailable() {
   exit 75
 }
 
+# Previous has nothing earlier to restore. The shell tells this apart from a
+# failure, since nothing needs fixing.
+nothing_to_restore() {
+  printf 'fresh-wallpaper: no previous wallpaper is available\n' >&2
+  exit 66
+}
+
 require_command() {
   command -v "$1" >/dev/null 2>&1 || fail "required command not found: $1"
 }
@@ -497,7 +504,7 @@ if (( PREVIOUS )); then
       break
     fi
   done
-  [[ -n $restore_index ]] || fail "no previous wallpaper is available"
+  [[ -n $restore_index ]] || nothing_to_restore
 
   changed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   next_recent=$(jq -c --argjson i "$restore_index" --arg changedAt "$changed_at" \
