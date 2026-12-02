@@ -261,10 +261,13 @@ Item {
     return Math.max(isFinite(changed) ? changed : scheduleOriginMs, lastSuccessMs)
   }
 
-  function scheduledAtMs() {
-    if (retryAfterMs > 0) return retryAfterMs
+  function intervalDueMs() {
     if (intervalMinutes <= 0) return 0
     return Math.max(lastChangeMs(), intervalOriginMs) + intervalMinutes * 60000
+  }
+
+  function scheduledAtMs() {
+    return retryAfterMs > 0 ? retryAfterMs : intervalDueMs()
   }
 
   function armSchedule() {
@@ -429,6 +432,16 @@ Item {
     return String(minutes)
   }
 
+  // A failed scheduled change only retries while the frequency still has it due.
+  // Runs once setIntervalMinutes has moved the interval's origin.
+  function rescheduleForInterval() {
+    if (retryOrigin === "schedule" && intervalDueMs() > Date.now()) {
+      retryAfterMs = 0
+      deferCount = 0
+    }
+    armSchedule()
+  }
+
   function setMarket(value) {
     var normalized = normalizeMarket(value)
     if (normalized === "") return "error: market must look like en-US"
@@ -485,7 +498,7 @@ Item {
       retryAfterMs = 0
       deferCount = 0
     }
-    Qt.callLater(armSchedule)
+    Qt.callLater(rescheduleForInterval)
   }
   Component.onCompleted: Qt.callLater(initialize)
 

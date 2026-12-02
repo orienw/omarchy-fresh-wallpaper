@@ -8,6 +8,7 @@ ShellRoot {
   property double chosenAt: 0
   property double nextRun: 0
   property double changedAt: 0
+  property double oldChangeAt: 0
 
   function fail(message) {
     console.error("TEST FAILURE:", message)
@@ -143,6 +144,44 @@ ShellRoot {
       var service = serviceLoader.item
       if (service.running) return
       stop()
+
+      // A scheduled change that failed keeps retrying only while it is still due.
+      root.oldChangeAt = Date.now() - 3 * 86400000
+      service.lastSuccessMs = 0
+      service.intervalOriginMs = 0
+      service.currentWallpaper = {
+        path: Quickshell.env("FRESH_WALLPAPER_TEST_IMAGE"),
+        changedAt: new Date(root.oldChangeAt).toISOString()
+      }
+      fakeShell.updateEntryInline("io.github.orienw.fresh-wallpaper", {intervalMinutes: 1440, runOnStart: false})
+      service.lastTrigger = "schedule"
+      service.processDeferred()
+      // An edited setting that leaves the change due keeps its retry.
+      fakeShell.updateEntryInline("io.github.orienw.fresh-wallpaper", {intervalMinutes: 2880, runOnStart: false})
+      retryTimer.start()
+    }
+  }
+
+  Timer {
+    id: retryTimer
+    interval: 25
+    property bool widened: false
+    onTriggered: {
+      var service = serviceLoader.item
+      if (!widened) {
+        if (service.retryAfterMs <= 0) {
+          root.fail("a frequency that keeps a failed change due dropped its retry")
+          return
+        }
+        service.setIntervalMinutes("10080")
+        widened = true
+        start()
+        return
+      }
+      if (service.retryAfterMs !== 0 || service.nextChangeAtMs !== root.oldChangeAt + 10080 * 60000) {
+        root.fail("a new frequency kept retrying a change that is no longer due")
+        return
+      }
       console.log("service frequency tests passed")
       root.finished = true
       Qt.quit()
