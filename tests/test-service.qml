@@ -167,6 +167,7 @@ ShellRoot {
       service.consecutiveFailures = 0
       service.failureNotified = false
       service.updateError = ""
+      service.currentWallpaper = {changedAt: new Date(Date.now() - monthlyMs).toISOString()}
       service.lastTrigger = "schedule"
       service.processDeferred()
       var deferRemaining = service.scheduledAtMs() - Date.now()
@@ -320,10 +321,15 @@ ShellRoot {
         root.fail("cache limit validation or persistence is incorrect")
         return
       }
+      service.currentWallpaper = {changedAt: new Date(Date.now() - 525600 * 60000).toISOString()}
       service.lastTrigger = "schedule"
       service.processDeferred()
       service.lastTrigger = "retry"
       service.processDeferred()
+      if (service.retryAfterMs <= Date.now()) {
+        root.fail("a due scheduled change did not queue a retry")
+        return
+      }
       if (service.setIntervalMinutes("0") !== "0" || service.intervalMinutes !== 0) {
         root.fail("manual interval was not persisted")
         return

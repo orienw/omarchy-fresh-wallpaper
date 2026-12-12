@@ -48,13 +48,22 @@ ShellRoot {
     running: true
     repeat: true
     onTriggered: {
+      if (!serviceLoader.active) {
+        serviceLoader.active = true
+        return
+      }
       var service = serviceLoader.item
       if (!service || !service.initialized) return
+      if (root.nextRun === 0) {
+        root.changedAt = service.lastChangeMs()
+        root.chosenAt = Date.now()
+        service.setIntervalMinutes("60")
+        root.nextRun = service.nextChangeAtMs
+        // Recreate the service with only the saved settings and wallpaper.
+        Qt.callLater(function() { serviceLoader.active = false })
+        return
+      }
       stop()
-      root.changedAt = service.lastChangeMs()
-      root.chosenAt = Date.now()
-      service.setIntervalMinutes("60")
-      root.nextRun = service.nextChangeAtMs
       confirmTimer.start()
     }
   }
@@ -64,8 +73,8 @@ ShellRoot {
     interval: 200
     onTriggered: {
       var service = serviceLoader.item
-      if (service.lastTrigger !== "" || service.running) {
-        root.fail("choosing a shorter frequency started a fetch")
+      if (service.lastTrigger !== "" || service.running || service.nextChangeAtMs !== root.nextRun) {
+        root.fail("reloading the service lost the delay after choosing a shorter frequency")
         return
       }
       if (root.nextRun < root.chosenAt + 60 * 60000
@@ -79,7 +88,13 @@ ShellRoot {
         return
       }
       var savedConfig = fakeShell.barConfig
-      fakeShell.barConfig = ({})
+      var edited = JSON.parse(JSON.stringify(savedConfig))
+      edited.layout.right[0].intervalMinutes = 1440
+      fakeShell.barConfig = edited
+      if (service.nextChangeAtMs !== root.changedAt + 1440 * 60000) {
+        root.fail("a different interval inherited the previous choice's delay")
+        return
+      }
       fakeShell.barConfig = savedConfig
       if (service.nextChangeAtMs !== root.nextRun) {
         root.fail("reloading settings moved the chosen interval's schedule")
@@ -132,6 +147,8 @@ ShellRoot {
         root.fail("a change due during sleep did not start")
         return
       }
+      // Change frequency while the scheduled helper is still in flight.
+      service.setIntervalMinutes("43200")
       settleTimer.start()
     }
   }
@@ -144,11 +161,14 @@ ShellRoot {
       var service = serviceLoader.item
       if (service.running) return
       stop()
+      if (service.retryAfterMs !== 0 || service.deferCount !== 0) {
+        root.fail("an offline fetch queued a retry after the frequency was widened")
+        return
+      }
 
       // A scheduled change that failed keeps retrying only while it is still due.
       root.oldChangeAt = Date.now() - 3 * 86400000
       service.lastSuccessMs = 0
-      service.intervalOriginMs = 0
       service.currentWallpaper = {
         path: Quickshell.env("FRESH_WALLPAPER_TEST_IMAGE"),
         changedAt: new Date(root.oldChangeAt).toISOString()

@@ -73,6 +73,8 @@ ShellRoot {
             return
           }
           root.statusRetried = true
+          // With no readable status the interval counts from service startup.
+          if (root.refreshTrigger === "schedule") service.scheduleOriginMs -= service.intervalMinutes * 60000
           if (root.refreshTrigger !== "") service.startRefresh(root.refreshTrigger)
           return
         }

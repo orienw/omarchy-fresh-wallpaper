@@ -76,6 +76,7 @@ frequency_output=$(
   XDG_RUNTIME_DIR="$TEST_RUNTIME" \
   XDG_STATE_HOME="$FREQUENCY_STATE" \
   FRESH_WALLPAPER_TEST_FETCH_LOG="$FREQUENCY_STATE/fetch.log" \
+  FRESH_WALLPAPER_TEST_DEFER=1 \
   QT_QPA_PLATFORM=offscreen \
     quickshell --no-color -p "$TEST_DIR/test-frequency.qml" 2>&1
 )

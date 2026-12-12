@@ -38,15 +38,15 @@ Item {
     var layout = barConfig ? barConfig.layout : null
     // Omarchy releases differ in which bar sections they have.
     var sections = layout ? Object.keys(layout) : []
-    for (var s = 0; s < sections.length; s++) {
-      var widgets = layout && Array.isArray(layout[sections[s]]) ? layout[sections[s]] : []
-      for (var w = 0; w < widgets.length; w++) {
+    for (let s = 0; s < sections.length; s++) {
+      const widgets = layout && Array.isArray(layout[sections[s]]) ? layout[sections[s]] : []
+      for (let w = 0; w < widgets.length; w++) {
         if (widgets[w] && String(widgets[w].id || "") === pluginId) return widgets[w]
       }
     }
 
     var entries = config && Array.isArray(config.plugins) ? config.plugins : []
-    for (var i = 0; i < entries.length; i++) {
+    for (let i = 0; i < entries.length; i++) {
       if (entries[i] && String(entries[i].id || "") === pluginId) return entries[i]
     }
     return ({})
@@ -69,7 +69,6 @@ Item {
   property int consecutiveFailures: 0
   property bool failureNotified: false
   property double scheduleOriginMs: 0
-  property double intervalOriginMs: 0
   property double retryAfterMs: 0
   property string retryOrigin: ""
   property bool startupResolved: false
@@ -263,7 +262,10 @@ Item {
 
   function intervalDueMs() {
     if (intervalMinutes <= 0) return 0
-    return Math.max(lastChangeMs(), intervalOriginMs) + intervalMinutes * 60000
+    const origin = setting("intervalOrigin", null)
+    const chosenAt = origin && origin.minutes === intervalMinutes
+      && Number.isFinite(origin.chosenAtMs) && origin.chosenAtMs <= Date.now() ? origin.chosenAtMs : 0
+    return Math.max(lastChangeMs(), chosenAt) + intervalMinutes * 60000
   }
 
   function scheduledAtMs() {
@@ -353,10 +355,8 @@ Item {
 
   function queueRetry(delayMs) {
     if (lastTrigger !== "retry") retryOrigin = lastTrigger
-    var allowed = intervalMinutes > 0
-      || (retryOrigin !== "schedule" && !isUserTrigger(retryOrigin))
-    retryAfterMs = allowed ? Date.now() + delayMs : 0
-    armSchedule()
+    retryAfterMs = Date.now() + delayMs
+    rescheduleForInterval()
   }
 
   function processExited(exitCode) {
@@ -405,8 +405,16 @@ Item {
     if (settings && settings[name] !== undefined
         && JSON.stringify(settings[name]) === JSON.stringify(value)) return true
     var next = ({})
-    for (var key in settings) if (key !== "id") next[key] = settings[key]
+    for (const key in settings) if (key !== "id") next[key] = settings[key]
     next[name] = value
+    // Save an overdue choice with its interval so a reload keeps the delay.
+    // Each new choice still measures from the actual last change.
+    if (name === "intervalMinutes" && value !== intervalMinutes) {
+      const now = Date.now()
+      if (value > 0 && lastChangeMs() + value * 60000 <= now)
+        next.intervalOrigin = {minutes: value, chosenAtMs: now}
+      else delete next.intervalOrigin
+    }
     return shell.updateEntryInline(pluginId, next) === true
   }
 
@@ -421,21 +429,15 @@ Item {
     var minutes = wholeNumber(value)
     if (!isFinite(minutes) || (minutes > 0 && minutes < 15) || minutes > 525600)
       return "error: interval must be 0 or 15-525600 minutes"
-    var changed = minutes !== intervalMinutes
     if (!persistSetting("intervalMinutes", minutes)) return "error: setting could not be saved"
-    if (changed) {
-      // Only explicit choices can defer an overdue interval. Always compare with
-      // the real last change so switching frequencies never ratchets it forward.
-      var now = Date.now()
-      intervalOriginMs = minutes > 0 && lastChangeMs() + minutes * 60000 <= now ? now : 0
-    }
     return String(minutes)
   }
 
-  // A failed scheduled change only retries while the frequency still has it due.
-  // Runs once setIntervalMinutes has moved the interval's origin.
+  // The frequency can change before the helper exits or after it queues a retry.
   function rescheduleForInterval() {
-    if (retryOrigin === "schedule" && intervalDueMs() > Date.now()) {
+    const manual = intervalMinutes === 0
+    if ((retryOrigin === "schedule" && (manual || intervalDueMs() > Date.now()))
+        || (manual && isUserTrigger(retryOrigin))) {
       retryAfterMs = 0
       deferCount = 0
     }
@@ -493,13 +495,7 @@ Item {
 
   onManifestChanged: Qt.callLater(initialize)
   onShellChanged: Qt.callLater(initialize)
-  onIntervalMinutesChanged: {
-    if (intervalMinutes === 0 && (retryOrigin === "schedule" || isUserTrigger(retryOrigin))) {
-      retryAfterMs = 0
-      deferCount = 0
-    }
-    Qt.callLater(rescheduleForInterval)
-  }
+  onIntervalMinutesChanged: rescheduleForInterval()
   Component.onCompleted: Qt.callLater(initialize)
 
   Timer {
