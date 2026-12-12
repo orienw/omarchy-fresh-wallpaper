@@ -402,23 +402,20 @@ load_state() {
 read_background() {
   local wallpaper_file=""
   local selected=""
-  wallpaper_file=$(readlink -e -- "$1") || wallpaper_file=""
-  desktop=$(readlink -e -- "$BACKGROUND_LINK") || desktop=""
-  # Omarchy 4.6 moves its link only once the transition allows it, and queues a
-  # change behind a theme switch, so a wallpaper just applied can still be the
-  # shell's pending selection. Older releases answer with an error or nothing,
-  # and only an answer naming this wallpaper counts.
-  if [[ -n $wallpaper_file && $desktop != "$wallpaper_file" && $BACKGROUND_LINK == "$DESKTOP_BACKGROUND_LINK" ]]; then
+  local background=$BACKGROUND_LINK
+  # Omarchy 4.6 can queue a change to or from our wallpaper before moving
+  # the desktop link. Older shells have only the link.
+  if [[ $BACKGROUND_LINK == "$DESKTOP_BACKGROUND_LINK" ]]; then
     selected=$(OMARCHY_SHELL_IPC_TIMEOUT=0.5s omarchy-shell shell selectedBackground 2>/dev/null 8<&- 9<&-) \
       || selected=""
-    if [[ -n $selected && $(readlink -e -- "$selected") == "$wallpaper_file" ]]; then
-      desktop=$wallpaper_file
-    fi
+    if [[ $selected == /* && -f $selected && -s $selected ]]; then background=$selected; fi
   fi
+  desktop=$(readlink -e -- "$background") || desktop=""
   has_background=false
   has_external=false
   if [[ -f $desktop && -s $desktop ]]; then
     has_background=true
+    wallpaper_file=$(readlink -e -- "$1") || wallpaper_file=""
     [[ $desktop == "$wallpaper_file" ]] || has_external=true
   fi
 }

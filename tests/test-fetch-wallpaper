@@ -608,16 +608,17 @@ jq -e '(.hasBackground | not) and (.hasExternal | not)' >/dev/null <<<"$(on_desk
 ln -sfn -- "$TEST_FIXTURE_DIR/wallpaper.jpg" "$desktop_link"
 jq -e '.hasBackground and .hasExternal' >/dev/null <<<"$(on_desktop --status)"
 unset TEST_SHELL_FAIL
-# Another selection, an older shell's error, or no answer leaves the link in charge.
-for answer in "$TEST_FIXTURE_DIR/wallpaper.jpg" "Function not found: selectedBackground" ""; do
-  TEST_SELECTED_BACKGROUND=$answer
-  jq -e '.hasBackground and .hasExternal' >/dev/null <<<"$(on_desktop --status)"
-done
-# A link that already names the wallpaper needs no answer.
+# When the link still names our wallpaper, an outside selection already counts.
 ln -sfn -- "${picks[1]}" "$desktop_link"
-asked=$(wc -l <"$TEST_SHELL_LOG")
-jq -e '.hasBackground and (.hasExternal | not)' >/dev/null <<<"$(on_desktop --status)"
-[[ $(wc -l <"$TEST_SHELL_LOG") -eq $asked ]]
+TEST_SELECTED_BACKGROUND="$TEST_FIXTURE_DIR/wallpaper.jpg"
+jq -e '.hasBackground and .hasExternal' >/dev/null <<<"$(on_desktop --status)"
+[[ $(on_desktop --previous | jq -r '.path') == "${picks[1]}" ]]
+[[ $(on_desktop --status | jq '.recentCount') -eq 2 ]]
+# Older shells and unavailable selections leave the link in charge.
+for answer in "Function not found: selectedBackground" "" "$pending_home/missing.jpg"; do
+  TEST_SELECTED_BACKGROUND=$answer
+  jq -e '.hasBackground and (.hasExternal | not)' >/dev/null <<<"$(on_desktop --status)"
+done
 # Previous while the link lags goes back one, not to the wallpaper just applied.
 ln -sfn -- "$TEST_FIXTURE_DIR/wallpaper.jpg" "$desktop_link"
 TEST_SELECTED_BACKGROUND=${picks[1]}
