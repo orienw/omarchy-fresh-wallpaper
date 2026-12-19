@@ -238,13 +238,14 @@ ShellRoot {
       service.statusRead(JSON.stringify({
         current: savedWallpaper,
         recentCount: 2,
+        previousAvailable: true,
         wallpaper: root.existingWallpaperPath,
         hasExternal: true
       }))
       var failedReads = ["", "{}", "not json"]
       for (var f = 0; f < failedReads.length; f++) {
         service.statusRead(failedReads[f])
-        if (!service.hasExternalBackground
+        if (!service.hasExternalBackground || !service.previousAvailable
             || service.previewWallpaperPath !== root.existingWallpaperPath
             || service.recentCount !== 2) {
           root.fail("a failed status changed what the panel shows")
@@ -377,7 +378,7 @@ ShellRoot {
         }
       }
       service.retryAfterMs = 0
-      service.recentCount = 0
+      service.statusRead(JSON.stringify({current: savedWallpaper, recentCount: 0, previousAvailable: false}))
       if (service.previousAvailable || service.startPrevious().indexOf("error:") !== 0) {
         root.fail("Previous started without any history")
         return
@@ -415,19 +416,27 @@ ShellRoot {
         return
       }
 
-      service.recentCount = 0
-      service.hasExternalBackground = true
+      service.statusRead(JSON.stringify({current: service.currentWallpaper, recentCount: 0,
+        hasExternal: true, previousAvailable: false}))
       if (service.previousAvailable) {
         root.fail("an outside background enabled Previous without any history")
         return
       }
-      service.recentCount = 1
+      service.statusRead(JSON.stringify({current: service.currentWallpaper, recentCount: 2,
+        hasExternal: true, previousAvailable: false}))
+      if (service.previousAvailable) {
+        root.fail("Previous stayed enabled after the cache was cleared")
+        return
+      }
+      service.statusRead(JSON.stringify({current: service.currentWallpaper, recentCount: 1,
+        hasExternal: true, previousAvailable: true}))
       if (!service.previousAvailable) {
         root.fail("an outside background did not enable Previous with one wallpaper")
         return
       }
       // The status can predate an outside background, so the helper decides.
-      service.hasExternalBackground = false
+      service.statusRead(JSON.stringify({current: service.currentWallpaper, recentCount: 1,
+        hasExternal: false, previousAvailable: false}))
       if (service.startPrevious() !== "started") {
         root.fail("Previous with one wallpaper did not leave the decision to the helper")
         return

@@ -60,7 +60,7 @@ Daily means 24 hours after the last successful wallpaper change, Weekly means 7 
 
 Changing the frequency cancels retries for a scheduled change that is no longer due. Selecting Manual cancels all scheduled retries. First-run and Change on start updates can still retry while offline.
 
-Press **Change now** in the panel or middle-click the bar icon to apply another wallpaper immediately. The undo button next to it restores the wallpaper shown before, and pressing it again keeps going back through the last few changes.
+Press **Change now** in the panel or middle-click the bar icon to apply another wallpaper immediately. The undo button next to it restores the wallpaper shown before, and pressing it again keeps going back through the last few changes. It skips missing cache files and stays disabled when there's nothing cached to restore.
 
 A theme switch or another tool can replace the background between changes. The panel then shows a placeholder in place of the last Bing image, and the next scheduled change or **Change now** brings Fresh Wallpaper back. With an outside background showing, the undo button brings back the last Fresh Wallpaper image.
 

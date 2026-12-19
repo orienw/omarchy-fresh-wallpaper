@@ -160,7 +160,7 @@ FIT_STATE="until((tojson | utf8bytelength) < $STATE_MAX_BYTES; .[:-1])"
 # A preview only reads a regular, non-empty file within the download limit, never
 # a symlink, a FIFO, or an oversized image.
 previewable() {
-  [[ -f $1 && -s $1 && ! -L $1 ]] && (( $(stat -c %s -- "$1") <= IMAGE_MAX_BYTES ))
+  [[ -f $1 && -r $1 && -s $1 && ! -L $1 ]] && (( $(stat -c %s -- "$1") <= IMAGE_MAX_BYTES ))
 }
 
 # On a scaled display Qt can load a companion file in place of the image it is
@@ -400,7 +400,6 @@ load_state() {
 # Share the desktop comparison between status and Previous. A missing, empty,
 # or non-regular background is not an outside background.
 read_background() {
-  local wallpaper_file=""
   local selected=""
   local background=$BACKGROUND_LINK
   # Omarchy 4.6 can queue a change to or from our wallpaper before moving
@@ -411,18 +410,39 @@ read_background() {
     if [[ $selected == /* && -f $selected && -s $selected ]]; then background=$selected; fi
   fi
   desktop=$(readlink -e -- "$background") || desktop=""
-  has_background=false
-  has_external=false
-  if [[ -f $desktop && -s $desktop ]]; then
-    has_background=true
-    wallpaper_file=$(readlink -e -- "$1") || wallpaper_file=""
-    [[ $desktop == "$wallpaper_file" ]] || has_external=true
-  fi
+  if [[ ! -f $desktop || ! -s $desktop ]]; then desktop=""; fi
+}
+
+outside_background() {
+  [[ -n $desktop && $desktop != "$(readlink -e -- "$1")" ]]
+}
+
+# Previous starts at the newest entry only when another background is showing.
+# Status checks for a cached file. Decode it only when asked to restore it.
+find_previous() {
+  local -a paths
+  local i file
+  mapfile -d '' -t paths < <(jq -j '.[] | .path + "\u0000"' <<<"$recent")
+  (( ${#paths[@]} )) || return 1
+  i=1
+  if outside_background "$CACHE_FILES/${paths[0]##*/}"; then i=0; fi
+  for ((; i < ${#paths[@]}; i++)); do
+    [[ $i == 0 || ${paths[i]} != "${paths[0]}" ]] || continue
+    file="$CACHE_FILES/${paths[i]##*/}"
+    if (( STATUS )); then
+      previewable "$file" || continue
+    else
+      valid_jpeg "$file" || continue
+    fi
+    restore_index=$i
+    return 0
+  done
+  return 1
 }
 
 # Prints everything the shell shows, so the shell never reads the state files or
-# the paths they name itself: the saved wallpaper, how many applied wallpapers
-# Previous can use, the wallpaper file if it can be previewed, whether that file
+# the paths they name itself: the saved wallpaper, the history size, whether
+# Previous has a candidate, the wallpaper file if it can be previewed, whether that file
 # is in the cache at all, whether the desktop has a background, and whether that
 # background is another file. Another file is never named: it can be anything,
 # and Qt picks a decoder from its content.
@@ -434,6 +454,7 @@ print_status() {
   local cached=false
   local has_background=false
   local has_external=false
+  local previous_available=false
 
   current='null'
   recent='[]'
@@ -450,14 +471,19 @@ print_status() {
     fi
     wallpaper_path="$CACHE_FILES/${path##*/}"
   fi
-  read_background "$wallpaper_path"
+  read_background
+  if [[ -n $desktop ]]; then has_background=true; fi
+  if outside_background "$wallpaper_path"; then has_external=true; fi
+  if (( cache_open )) && find_previous; then previous_available=true; fi
 
   printf '%s\n' "$current" "$recent" | jq -cn --arg cache "$CACHE_DIR" --arg wallpaper "$wallpaper" \
     --argjson cached "$cached" --argjson hasBackground "$has_background" \
+    --argjson previousAvailable "$previous_available" \
     --argjson hasExternal "$has_external" "$CACHED_WALLPAPER
     input as \$current | input as \$recent | {
       current: (if \$current | cached(\$cache) then \$current else null end),
       recentCount: (\$recent | length),
+      previousAvailable: \$previousAvailable,
       wallpaper: \$wallpaper,
       cached: \$cached,
       hasBackground: \$hasBackground,
@@ -488,20 +514,8 @@ find /proc/self/fd/9/. -maxdepth 1 \
 load_state
 
 if (( PREVIOUS )); then
-  recent_count=$(jq 'length' <<<"$recent")
-  current_path=$(jq -r '.[0].path // ""' <<<"$recent")
-  read_background "$CACHE_FILES/${current_path##*/}"
-  first_index=1
-  [[ $has_external != true ]] || first_index=0
-  restore_index=""
-  for ((i = first_index; i < recent_count; i++)); do
-    candidate_path=$(jq -r --argjson i "$i" '.[$i].path' <<<"$recent")
-    if [[ $i == 0 || $candidate_path != "$current_path" ]] && valid_jpeg "$CACHE_FILES/${candidate_path##*/}"; then
-      restore_index=$i
-      break
-    fi
-  done
-  [[ -n $restore_index ]] || nothing_to_restore
+  read_background
+  find_previous || nothing_to_restore
 
   changed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   next_recent=$(jq -c --argjson i "$restore_index" --arg changedAt "$changed_at" \

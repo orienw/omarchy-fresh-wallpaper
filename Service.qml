@@ -77,10 +77,9 @@ Item {
   property bool awaitingInitialState: false
   property double lastSuccessMs: 0
   property string fetchError: ""
-  // recent.json is the record the helper's Previous trusts, so availability
-  // follows it rather than current.json.
   property int recentCount: 0
-  readonly property bool previousAvailable: recentCount > 1 || (recentCount === 1 && hasExternalBackground)
+  // The history can outlive the files in the download cache.
+  property bool previousAvailable: false
   // A run counts until its status lands, so the panel never flashes the old wallpaper.
   property bool fetchSettling: false
   readonly property bool running: fetchProcess.running || fetchSettling
@@ -172,6 +171,7 @@ Item {
     var current = status.current
     currentWallpaper = current || ({})
     recentCount = Math.max(0, Math.floor(Number(status.recentCount)) || 0)
+    previousAvailable = status.previousAvailable === true
     previewWallpaperPath = String(status.wallpaper || "")
     hasExternalBackground = status.hasExternal === true
     fetchSettling = false
