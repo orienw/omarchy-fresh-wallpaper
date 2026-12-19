@@ -12,6 +12,7 @@ connect_timeout=""
 max_time=""
 retry=""
 user_agent=""
+head=0
 
 while (( $# > 0 )); do
   case "$1" in
@@ -54,6 +55,10 @@ while (( $# > 0 )); do
       max_filesize=$2
       shift 2
       ;;
+    --head)
+      head=1
+      shift
+      ;;
     --fail | --silent | --show-error | --location)
       shift
       ;;
@@ -69,12 +74,13 @@ if [[ ${TEST_OFFLINE:-0} == 1 ]]; then
 fi
 
 if [[ $url == "https://www.bing.com/" || $url == "https://www.bing.com" ]]; then
-  [[ $proto == "=https" && $proto_redir == "=https" && $max_redirs == 3 \
+  [[ $head == 1 && $proto == "=https" && $proto_redir == "=https" && $max_redirs == 3 \
     && $connect_timeout == 3 && $max_time == 8 && $retry == 0 \
     && $user_agent == "omarchy-fresh-wallpaper/0.2.3" && $output == /dev/null ]] || exit 2
   exit 0
 fi
 
+[[ $head == 0 ]] || exit 2
 if [[ $url == *HPImageArchive.aspx* ]]; then
   [[ $proto == "=https" && $proto_redir == "=https" && $max_redirs == 3 \
     && $max_filesize == 2097152 ]] || exit 2

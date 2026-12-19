@@ -228,6 +228,7 @@ download_image() {
 
 network_available() {
   curl \
+    --head \
     --silent \
     --show-error \
     --location \
