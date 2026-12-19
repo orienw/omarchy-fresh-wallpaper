@@ -14,6 +14,9 @@ VERSION="0.2.3"
 NETWORK_WAIT_SECONDS=60
 ARCHIVE_MAX_BYTES=2097152
 IMAGE_MAX_BYTES=52428800
+MAX_PHOTOS_PER_UPDATE=3
+# curl's --show-error repeats the diagnostic on each retry. Report only the final failure.
+CURL_ERROR='%{onerror}%{stderr}curl: (%{exitcode}) %{errormsg}\n'
 # Capped metadata keeps state files far below this limit, and FIT_STATE trims
 # anything older that would not fit.
 STATE_MAX_BYTES=262144
@@ -211,7 +214,7 @@ download_image() {
   python3 -I "$TEMP_WRITER" "$CACHE_FILES/.download." curl \
     --fail \
     --silent \
-    --show-error \
+    --write-out "${CURL_ERROR}%{response_code}\n" \
     --location \
     --proto '=https' \
     --proto-redir '=https' \
@@ -565,7 +568,7 @@ fetch_archive() {
   curl \
     --fail \
     --silent \
-    --show-error \
+    --write-out "$CURL_ERROR" \
     --location \
     --proto '=https' \
     --proto-redir '=https' \
@@ -605,62 +608,85 @@ all_candidates=$(jq -c '
         copyright: (.copyright | text),
         copyrightLink: (.copyrightlink | text)
       }
-  ] | unique_by(.urlbase)
+  ] | unique_by(.urlbase) | sort_by(.startDate) | reverse | .[:16]
 ' <<<"$archive")
 
 (( $(jq 'length' <<<"$all_candidates") > 0 )) || fail "Bing returned no downloadable wallpapers"
 
 current_urlbase=$(jq -c '.[0].urlbase // ""' <<<"$recent")
 
-# Never repeat the image on screen while others are available, including one
-# that Previous restored. Start a new pass once every other image has been used.
-selection=$(jq_inputs '
+# Try unseen photos first. If none is usable, start a new pass without
+# retrying a broken photo or repeating the current one in the same run.
+pools=$(jq_inputs '
   input as $all | input as $seen | input as $current
-  | [$all[] | select(.urlbase != $current)] as $others
+  | [$all[] | select(.urlbase != $current or ($all | length) == 1)] as $others
   | [$others[] | select(.urlbase as $candidate | $seen | index($candidate) | not)] as $unseen
-  | if ($unseen | length) > 0 then {history: $seen, candidates: $unseen}
-    elif ($others | length) > 0 then {history: [], candidates: $others}
-    else {history: [], candidates: $all}
-    end
+  | {unseen: $unseen, used: ($others - $unseen)}
 ' "$all_candidates" "$history" "$current_urlbase")
-history=$(jq -c '.history' <<<"$selection")
-candidates=$(jq -c '.candidates' <<<"$selection")
 
-candidate_count=$(jq 'length' <<<"$candidates")
-candidate_index=$(shuf -i "0-$((candidate_count - 1))" -n 1)
-selected=$(jq -c --argjson index "$candidate_index" '.[$index]' <<<"$candidates")
+try_image() {
+  local slug size reply status http_code cached_only=0
+  start_date=$(jq -r '.startDate' <<<"$selected")
+  urlbase=$(jq -r '.urlbase' <<<"$selected")
+  [[ $start_date =~ ^[0-9]{8}$ ]] || start_date=$(date -u +%Y%m%d)
+  slug=${urlbase#*OHR.}
+  slug=$(printf '%s' "$slug" | tr -cs '[:alnum:]._-' '-')
+  slug=${slug#-}
+  slug=${slug%-}
+  [[ -n $slug ]] || return 1
 
-start_date=$(jq -r '.startDate' <<<"$selected")
-urlbase=$(jq -r '.urlbase' <<<"$selected")
-
-[[ $start_date =~ ^[0-9]{8}$ ]] || start_date=$(date -u +%Y%m%d)
-slug=${urlbase#*OHR.}
-slug=$(printf '%s' "$slug" | tr -cs '[:alnum:]._-' '-')
-slug=${slug#-}
-slug=${slug%-}
-[[ -n $slug ]] || fail "Bing returned an invalid wallpaper identifier"
-
-image_url="https://www.bing.com${urlbase}_UHD.jpg"
-fallback_image_url="https://www.bing.com${urlbase}_1920x1080.jpg"
-image_base="$CACHE_FILES/bing-${start_date}-${slug}"
-image_file="${image_base}-UHD.jpg"
-
-if ! valid_jpeg "$image_file"; then
-  if partial=$(download_image "$image_url" 2>/dev/null) && valid_jpeg "$partial"; then
-    mv -T -- "$partial" "$image_file"
-  else
-    [[ -z $partial ]] || rm -f -- "$partial"
-    partial=""
-    image_url=$fallback_image_url
-    image_file="${image_base}-1920x1080.jpg"
-    if ! valid_jpeg "$image_file"; then
-      partial=$(download_image "$image_url") \
-        || fail "could not download the selected Bing wallpaper in UHD or 1920x1080"
-      valid_jpeg "$partial" || fail "Bing returned a file that is not a JPEG image"
-      mv -T -- "$partial" "$image_file"
+  for size in UHD 1920x1080; do
+    image_url="https://www.bing.com${urlbase}_${size}.jpg"
+    image_file="$CACHE_FILES/bing-${start_date}-${slug}-${size}.jpg"
+    if valid_jpeg "$image_file"; then return 0; fi
+    (( !cached_only )) || fail "$download_error"
+    # Keep intermediate failures quiet. The last line is the writer's path
+    # on success, or curl's HTTP status after its diagnostic on failure.
+    if reply=$(download_image "$image_url" 2>&1); then
+      partial=${reply##*$'\n'}
+      if valid_jpeg "$partial"; then
+        mv -T -- "$partial" "$image_file" || fail "could not save the downloaded wallpaper"
+        partial=""
+        return 0
+      fi
+      rm -f -- "$partial" || fail "could not remove an invalid download"
+      partial=""
+      download_error="Bing returned an invalid JPEG image"
+    else
+      status=$?
+      http_code=${reply##*$'\n'}
+      download_error=${reply%$'\n'*}
+      download_error=${download_error:-"wallpaper download failed (exit $status)"}
+      # A bad redirect, missing image or size limit can affect just this
+      # photo. On an outage only a cached 1080p fallback is worth trying.
+      case $status:$http_code in
+        23:* | 125:*) fail "${download_error#fresh-wallpaper: }" ;;
+        1:* | 22:404 | 22:410 | 47:* | 63:*) ;;
+        *) cached_only=1 ;;
+      esac
     fi
-  fi
-fi
+  done
+  (( !cached_only )) || fail "$download_error"
+  return 1
+}
+
+attempts=0
+download_error="Bing returned no usable wallpaper"
+for pool in unseen used; do
+  if [[ $pool == used ]]; then history='[]'; fi
+  candidates=$(jq -c ".$pool" <<<"$pools")
+  candidate_count=$(jq 'length' <<<"$candidates")
+  while (( candidate_count > 0 )); do
+    (( attempts < MAX_PHOTOS_PER_UPDATE )) || fail "$download_error"
+    attempts=$((attempts + 1))
+    candidate_index=$(shuf -i "0-$((candidate_count - 1))" -n 1)
+    selected=$(jq -c --argjson index "$candidate_index" '.[$index]' <<<"$candidates")
+    if try_image; then break 2; fi
+    candidates=$(jq -c --argjson index "$candidate_index" 'del(.[$index])' <<<"$candidates")
+    candidate_count=$((candidate_count - 1))
+  done
+done
+(( candidate_count > 0 )) || fail "$download_error"
 image_path="$CACHE_DIR/${image_file##*/}"
 
 changed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)

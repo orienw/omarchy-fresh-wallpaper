@@ -116,9 +116,14 @@ for storage in state cache; do
           fetch "${args[@]}" >"$case_dir/expected"
         fi
         fixture=wallpaper.jpg
-        [[ $phase != download-failure ]] || fixture=truncated.jpg
+        archive=bing.json
+        if [[ $phase == download-failure ]]; then
+          # No previously cached alternative may rescue this failed download.
+          fixture=truncated.jpg
+          archive=bing-single.json
+        fi
         result=0
-        TEST_IMAGE_FIXTURE="$fixture" PATH="$case_dir/bin:$PATH" \
+        TEST_IMAGE_FIXTURE="$fixture" TEST_BING_FIXTURE="$archive" PATH="$case_dir/bin:$PATH" \
           fetch "${args[@]}" >"$case_dir/result" 2>"$case_dir/error" || result=$?
 
         if [[ ! -f $TEST_SWAP_BEFORE ]]; then

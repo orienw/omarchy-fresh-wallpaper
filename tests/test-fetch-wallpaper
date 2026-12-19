@@ -16,8 +16,8 @@ use_case() {
   export XDG_STATE_HOME="$TEST_TMP/$name/state"
   export TEST_APPLY_LOG="$TEST_TMP/$name/applied.log"
   export TEST_SHELL_LOG="$TEST_TMP/$name/shell.log"
-  unset TEST_BING_FIXTURE TEST_BING_OLDER_FIXTURE TEST_FAIL_OLDER_ARCHIVE TEST_FAIL_UHD \
-    TEST_IMAGE_URL_LOG TEST_IMAGE_FIXTURE TEST_OFFLINE TEST_OVERSIZE_IMAGE \
+  unset TEST_BING_FIXTURE TEST_BING_OLDER_FIXTURE TEST_FAIL_OLDER_ARCHIVE \
+    TEST_IMAGE_URL_LOG TEST_IMAGE_FIXTURE TEST_FAIL_IMAGE TEST_IMAGE_ERROR TEST_IMAGE_HTTP TEST_OFFLINE TEST_OVERSIZE_IMAGE \
     TEST_APPLY_MTIME_LOG TEST_SELECTED_BACKGROUND TEST_SHELL_FAIL
   mkdir -p "$(dirname "$TEST_APPLY_LOG")"
   : >"$TEST_APPLY_LOG"
@@ -94,6 +94,55 @@ for pass in 1 2 3; do
     exit 1
   fi
 done
+
+use_case unavailable-image
+export TEST_IMAGE_URL_LOG="$TEST_TMP/unavailable-image/requests"
+export TEST_FAIL_IMAGE=FirstWallpaper
+for expected in SecondWallpaper ThirdWallpaper SecondWallpaper; do
+  : >"$TEST_IMAGE_URL_LOG"
+  result=$(PATH="$TEST_TMP/full-passes/bin:$PATH" fetch 2>"$TEST_TMP/unavailable-image/error")
+  [[ ! -s $TEST_TMP/unavailable-image/error ]]
+  [[ $(jq -r .urlbase <<<"$result") == *"$expected"* ]]
+  [[ $(grep -c FirstWallpaper "$TEST_IMAGE_URL_LOG") -eq 2 ]]
+done
+# The third pick started a new pass. Only the successful choice counts.
+jq -e 'length == 1 and (.[0] | contains("SecondWallpaper"))' \
+  "$XDG_STATE_HOME/omarchy/fresh-wallpaper/history.json" >/dev/null
+[[ $(wc -l <"$TEST_APPLY_LOG") -eq 3 ]]
+unset TEST_FAIL_IMAGE
+result=$(PATH="$TEST_TMP/full-passes/bin:$PATH" fetch)
+[[ $(jq -r .urlbase <<<"$result") == *FirstWallpaper* ]]
+
+use_case download-errors
+export TEST_IMAGE_URL_LOG="$TEST_TMP/download-errors/requests"
+export TEST_FAIL_IMAGE=Wallpaper
+# A failed write, lost connection, access denial, rate limit or outage stops the run.
+for failure in 23:000 6:000 28:000 22:403 22:429 22:503; do
+  : >"$TEST_IMAGE_URL_LOG"
+  if TEST_IMAGE_ERROR=${failure%:*} TEST_IMAGE_HTTP=${failure#*:} fetch >/dev/null 2>"$TEST_TMP/download-errors/error"; then
+    printf 'download error %s unexpectedly succeeded\n' "$failure" >&2
+    exit 1
+  fi
+  [[ $(cat "$TEST_TMP/download-errors/error") == "fresh-wallpaper: curl: (${failure%:*}) test download failure" ]]
+  [[ $(wc -l <"$TEST_IMAGE_URL_LOG") -eq 1 && ! -s $TEST_APPLY_LOG ]]
+done
+export TEST_BING_OLDER_FIXTURE=bing-older.json
+: >"$TEST_IMAGE_URL_LOG"
+if fetch >/dev/null 2>&1; then exit 1; fi
+[[ $(wc -l <"$TEST_IMAGE_URL_LOG") -eq 6 && ! -s $TEST_APPLY_LOG ]]
+
+for error in 1 47; do
+  use_case "redirect-$error"
+  result=$(TEST_FAIL_IMAGE=_UHD.jpg TEST_IMAGE_ERROR=$error fetch)
+  jq -e '.imageUrl | endswith("_1920x1080.jpg")' >/dev/null <<<"$result"
+done
+
+use_case large-archive
+export TEST_BING_FIXTURE="$TEST_TMP/large-archive/archive.json"
+jq -cn '{images: [range(1;18) | {startdate: ((20260800 + .) | tostring),
+  urlbase: ("/th?id=OHR." + (if . == 17 then "ZNewest" else "A" + tostring end))}]}' >"$TEST_BING_FIXTURE"
+result=$(PATH="$TEST_TMP/full-passes/bin:$PATH" fetch)
+[[ $(jq -r .urlbase <<<"$result") == *ZNewest ]]
 
 use_case malformed-archive
 export TEST_BING_OLDER_FIXTURE=bing-malformed.json
@@ -753,7 +802,8 @@ jq -e --arg path "$upgrade_path" '.path == $path and .title == "Upgraded"' >/dev
 
 use_case fallback
 export TEST_BING_FIXTURE=bing-single.json
-export TEST_FAIL_UHD=1
+export TEST_FAIL_IMAGE=_UHD.jpg
+export TEST_IMAGE_HTTP=410
 export TEST_IMAGE_URL_LOG="$TEST_TMP/fallback/image-urls.log"
 : >"$TEST_IMAGE_URL_LOG"
 fallback=$(fetch --no-apply)
@@ -766,13 +816,16 @@ jq -e '.imageUrl | endswith("_1920x1080.jpg")' >/dev/null <<<"$fallback_again"
 [[ $(jq -r '.path' <<<"$fallback_again") == "$(jq -r '.path' <<<"$fallback")" ]]
 [[ $(wc -l <"$TEST_IMAGE_URL_LOG") -eq 3 ]]
 
-unset TEST_FAIL_UHD
+unset TEST_FAIL_IMAGE TEST_IMAGE_HTTP
+offline_fallback=$(TEST_FAIL_IMAGE=_UHD.jpg TEST_IMAGE_ERROR=6 fetch --no-apply)
+[[ $(jq -r '.path' <<<"$offline_fallback") == "$(jq -r '.path' <<<"$fallback")" ]]
+[[ $(wc -l <"$TEST_IMAGE_URL_LOG") -eq 4 ]]
 upgraded=$(fetch --no-apply)
 jq -e '.imageUrl | endswith("_UHD.jpg")' >/dev/null <<<"$upgraded"
 [[ $(jq -r '.path' <<<"$upgraded") != "$(jq -r '.path' <<<"$fallback")" ]]
-[[ $(wc -l <"$TEST_IMAGE_URL_LOG") -eq 4 ]]
+[[ $(wc -l <"$TEST_IMAGE_URL_LOG") -eq 5 ]]
 fetch --no-apply >/dev/null
-[[ $(wc -l <"$TEST_IMAGE_URL_LOG") -eq 4 ]]
+[[ $(wc -l <"$TEST_IMAGE_URL_LOG") -eq 5 ]]
 [[ $(find "$XDG_CACHE_HOME" -name '.download.*' | wc -l) -eq 0 ]]
 
 use_case legacy-cache
@@ -817,6 +870,7 @@ fi
 
 use_case truncated-image
 export TEST_IMAGE_FIXTURE=truncated.jpg
+export TEST_IMAGE_URL_LOG="$TEST_TMP/truncated-image/requests"
 [[ $(file --brief --mime-type "$TEST_FIXTURE_DIR/$TEST_IMAGE_FIXTURE") == image/jpeg ]]
 if fetch >/dev/null 2>&1; then
   printf 'truncated JPEG unexpectedly succeeded\n' >&2
@@ -824,6 +878,9 @@ if fetch >/dev/null 2>&1; then
 fi
 [[ ! -s $TEST_APPLY_LOG ]]
 [[ ! -e $XDG_STATE_HOME/omarchy/fresh-wallpaper/current.json ]]
+[[ $(sort -u "$TEST_IMAGE_URL_LOG" | wc -l) -eq 6 ]]
+[[ $(wc -l <"$TEST_IMAGE_URL_LOG") -eq 6 ]]
+[[ -z $(find "$XDG_CACHE_HOME" -name '.download.*') ]]
 
 use_case corrupt-cache
 export TEST_BING_FIXTURE=bing-single.json

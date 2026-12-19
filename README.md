@@ -17,6 +17,7 @@ Its small bar control opens a native configuration panel. Fresh Wallpaper runs i
 - Recovers a missing cached wallpaper on startup, while preserving an available background selected outside the plugin.
 - Chooses an image not used yet from Bing's archive of about the last two weeks.
 - Prefers the 3840x2160 image and falls back to 1920x1080 when UHD is unavailable.
+- Tries up to three photos per update if both sizes are missing or invalid, favoring unseen photos. A connection failure, rate limit or server outage stops further downloads after curl's retries.
 - Retries UHD on later selections when only a 1080p copy is cached.
 - Starts a new random pass after all available images have been used, without immediately repeating the current image.
 - Keeps the active wallpaper and the Previous history, and caps the download cache at 30 images by default.

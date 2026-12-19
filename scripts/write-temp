@@ -38,7 +38,8 @@ try:
     temporary = None
 except OSError as error:
     print(f"fresh-wallpaper: {error}", file=sys.stderr)
-    raise SystemExit(1)
+    # Keep local failures distinct from curl's exit 1 for a blocked redirect.
+    raise SystemExit(125)
 finally:
     if temporary is not None:
         try:

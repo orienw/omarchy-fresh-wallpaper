@@ -15,8 +15,7 @@ Item {
     .replace(/^file:\/\//, "")).replace(/\/$/, "")
   readonly property string home: Quickshell.env("HOME")
   readonly property string helperPath: sourceDir + "/scripts/fetch-wallpaper"
-  // Past the helper's lock, network, and download limits even if all of them max
-  // out, about 20 minutes.
+  // Bound the whole update, including any alternate images the helper tries.
   property int fetchTimeoutSeconds: 1500
   property int statusTimeoutSeconds: 10
   property int statusRetrySeconds: 30

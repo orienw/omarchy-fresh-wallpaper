@@ -13,6 +13,8 @@ max_time=""
 retry=""
 user_agent=""
 head=0
+write_out=""
+show_error=0
 
 while (( $# > 0 )); do
   case "$1" in
@@ -59,7 +61,15 @@ while (( $# > 0 )); do
       head=1
       shift
       ;;
-    --fail | --silent | --show-error | --location)
+    --write-out)
+      write_out=$2
+      shift 2
+      ;;
+    --show-error)
+      show_error=1
+      shift
+      ;;
+    --fail | --silent | --location)
       shift
       ;;
     *)
@@ -81,9 +91,10 @@ if [[ $url == "https://www.bing.com/" || $url == "https://www.bing.com" ]]; then
 fi
 
 [[ $head == 0 ]] || exit 2
+error_format='%{onerror}%{stderr}curl: (%{exitcode}) %{errormsg}\n'
 if [[ $url == *HPImageArchive.aspx* ]]; then
   [[ $proto == "=https" && $proto_redir == "=https" && $max_redirs == 3 \
-    && $max_filesize == 2097152 ]] || exit 2
+    && $max_filesize == 2097152 && $show_error == 0 && $write_out == "$error_format" ]] || exit 2
   fixture=${TEST_BING_FIXTURE:-bing.json}
   if [[ $url == *"&idx=7&"* ]]; then
     [[ ${TEST_FAIL_OLDER_ARCHIVE:-0} != 1 ]] || exit 22
@@ -98,12 +109,16 @@ fi
 
 [[ -n $output ]] || exit 1
 [[ $proto == "=https" && $proto_redir == "=https" && $max_redirs == 3 \
-  && $max_filesize == 52428800 ]] || exit 2
+  && $max_filesize == 52428800 && $write_out == "${error_format}%{response_code}\n" ]] || exit 2
 if [[ -n ${TEST_IMAGE_URL_LOG:-} ]]; then
   printf '%s\n' "$url" >> "$TEST_IMAGE_URL_LOG"
 fi
-if [[ ${TEST_FAIL_UHD:-0} == 1 && $url == *_UHD.jpg ]]; then
-  exit 22
+if [[ -n ${TEST_FAIL_IMAGE:-} && $url == *"$TEST_FAIL_IMAGE"* ]]; then
+  if (( show_error )) && [[ ${TEST_IMAGE_HTTP:-} == 503 ]]; then
+    for ((i = 0; i <= retry; i++)); do printf 'curl: (22) test download failure\n' >&2; done
+  fi
+  printf 'curl: (%s) test download failure\n%s\n' "${TEST_IMAGE_ERROR:-22}" "${TEST_IMAGE_HTTP:-404}" >&2
+  exit "${TEST_IMAGE_ERROR:-22}"
 fi
 if [[ ${TEST_OVERSIZE_IMAGE:-0} == 1 ]]; then
   exit 63
