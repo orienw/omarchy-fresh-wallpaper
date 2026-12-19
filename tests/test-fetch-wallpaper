@@ -613,6 +613,43 @@ saved_path=$(fetch | jq -r .path)
 ln -s -- "$TEST_FIXTURE_DIR/wallpaper.jpg" "$XDG_STATE_HOME/background"
 chmod 000 "$saved_path"
 jq -e '(.cached or .previousAvailable) | not' >/dev/null <<<"$(permission_fetch --status)"
+for parent in "$XDG_STATE_HOME/omarchy" "$XDG_CACHE_HOME/omarchy"; do
+  chmod 000 "$parent"
+  result=0
+  permission_fetch --status >/dev/null 2>&1 || result=$?
+  chmod 700 "$parent"
+  if (( result == 0 )); then
+    printf 'status treated an inaccessible parent as missing: %s\n' "$parent" >&2
+    exit 1
+  fi
+done
+
+use_case unreadable-state
+state_dir="$XDG_STATE_HOME/omarchy/fresh-wallpaper"
+older=$(fetch | jq -r .path)
+newer=$(fetch | jq -r .path)
+ln -s -- "$newer" "$XDG_STATE_HOME/background"
+chmod 000 "$state_dir/current.json"
+if permission_fetch --status >/dev/null 2>"$TEST_TMP/read-error"; then exit 1; fi
+[[ $(cat "$TEST_TMP/read-error") == "fresh-wallpaper: could not read $state_dir/current.json" ]]
+[[ $(permission_fetch --previous | jq -r .path) == "$older" ]]
+[[ $(jq -r .path "$state_dir/current.json") == "$older" ]]
+chmod 000 "$state_dir/current.json"
+permission_fetch >/dev/null
+[[ $(jq -r '.[1].path' "$state_dir/recent.json") == "$older" ]]
+
+# Never replace unreadable history with an empty list. The error must also
+# precede the network check, which would exit 75 while offline.
+before=$(sha256sum "$state_dir"/*.json "$TEST_APPLY_LOG")
+for name in recent history; do
+  chmod 000 "$state_dir/$name.json"
+  result=0
+  TEST_OFFLINE=1 permission_fetch --network-wait-seconds 0 >/dev/null 2>"$TEST_TMP/read-error" || result=$?
+  [[ $result == 1 && $(cat "$TEST_TMP/read-error") == "fresh-wallpaper: could not read $state_dir/$name.json" ]]
+  if [[ $name == recent ]] && permission_fetch --previous >/dev/null 2>&1; then exit 1; fi
+  chmod 600 "$state_dir/$name.json"
+  [[ $(sha256sum "$state_dir"/*.json "$TEST_APPLY_LOG") == "$before" ]]
+done
 
 # Omarchy 4.6 moves its background link only once the transition allows it, so
 # the wallpaper just applied can still be the shell's pending selection.

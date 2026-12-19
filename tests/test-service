@@ -183,7 +183,7 @@ process_running() {
 long_image="$CACHE_DIR/bing-20260803-$(printf 'L%.0s' {1..121})-UHD.jpg"
 cp -- "$TEST_DIR/fixtures/wallpaper.jpg" "$long_image"
 for bounds_case in symlink oversized fifo linked-dir foreign long-name longest-status \
-    status-hang status-noisy status-error status-invalid status-empty status-missing \
+    status-hang status-noisy status-error status-read-error status-invalid status-empty status-missing \
     status-manual status-scheduled status-backoff hang noisy; do
   bounds_dir="$BOUNDS_STATE/$bounds_case"
   bounds_state_dir="$bounds_dir/omarchy/fresh-wallpaper"
@@ -253,7 +253,22 @@ for bounds_case in symlink oversized fifo linked-dir foreign long-name longest-s
       cp -- "$bounds_dir/trusted.json" "$bounds_state_dir/current.json"
       status_mode=${bounds_case#status-}
       status_log="$bounds_dir/status.log"
-      if [[ $bounds_case == status-empty || $bounds_case == status-manual || $bounds_case == status-scheduled ]]; then
+      if [[ $bounds_case == status-read-error ]]; then
+        # Even root must see a real read failure on an otherwise valid state file.
+        export TEST_REAL_DD
+        TEST_REAL_DD=$(command -v dd)
+        mkdir "$bounds_dir/bin"
+        cat >"$bounds_dir/bin/dd" <<'SH'
+#!/usr/bin/env bash
+if [[ $1 == */current.json && ! -e $FRESH_WALLPAPER_TEST_STATUS_LOG ]]; then
+  : >"$FRESH_WALLPAPER_TEST_STATUS_LOG"
+  exit 1
+fi
+exec "$TEST_REAL_DD" "$@"
+SH
+        chmod +x "$bounds_dir/bin/dd"
+        bounds_background="$TEST_DIR/fixtures/wallpaper.jpg"
+      elif [[ $bounds_case == status-empty || $bounds_case == status-manual || $bounds_case == status-scheduled ]]; then
         rm -- "$bounds_state_dir/current.json"
         status_mode=error
         [[ $bounds_case == status-empty ]] || defer=1
@@ -267,6 +282,7 @@ for bounds_case in symlink oversized fifo linked-dir foreign long-name longest-s
     noisy) noise=1 ;;
   esac
   bounds_output=$(
+    PATH="$bounds_dir/bin:$PATH" \
     WAYLAND_DISPLAY= \
     XDG_RUNTIME_DIR="$TEST_RUNTIME" \
     XDG_STATE_HOME="$bounds_dir" \

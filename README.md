@@ -134,7 +134,9 @@ The helper fully decodes each JPEG before changing the desktop, rejecting incomp
 
 The Omarchy shell asks the helper for saved metadata and preview paths instead of reading state files itself. The helper rejects symlink and non-regular state paths, ignores state files larger than 256 KiB, and only accepts saved wallpaper paths within its own cache directory. A status only names the plugin's own cached wallpaper, checked to be a regular file within the 50 MiB download limit, and never an outside background. The panel also shows a placeholder when that wallpaper has a high-DPI companion such as `name@2x.jpg` beside it, because Qt can load that file in its place on a scaled display. The helper refuses to run if its cache or state directory is a symlink. Shell-launched helpers use a 25-minute update timeout, with up to 10 more seconds before a forced stop, and a 10-second status timeout. The shell also caps how much of the helper's output it keeps.
 
-A failed status read preserves the last known metadata and retries with increasing delays. It does not count as a missing wallpaper or trigger an extra first-run download.
+A failed status read preserves the last known metadata and retries with increasing delays. It does not count as a missing wallpaper or trigger an extra first-run download. If only `current.json` is unreadable, **Change now** can rebuild it from the saved history.
+
+If an update reports `could not read`, check the owner and permissions of the file named in the error. Restore read access for your account, then press **Change now**. If you can't recover the file, move it aside before retrying. Setting aside `recent.json` loses earlier undo steps. Setting aside `history.json` starts a new shuffle pass.
 
 The helper holds the cache and state directories open and verifies their identities before using them. Its lock, state reads and writes, downloads, and cleanup use those open directories, so replacing a directory or one of its parents during an update cannot redirect those operations.
 

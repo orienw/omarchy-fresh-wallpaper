@@ -72,6 +72,19 @@ pin_directory() {
   fi
 }
 
+# Bash's -e also returns false when a parent directory is inaccessible.
+# Only a missing directory is safe to treat as empty on startup.
+missing_directory() {
+  python3 -I -c '
+import os, sys
+try:
+    os.lstat(sys.argv[1])
+except FileNotFoundError:
+    sys.exit(0)
+sys.exit(1)
+' "$1" 2>/dev/null
+}
+
 open_storage() {
   cache_open=0
   pin_directory "$STATE_DIR" || return 1
@@ -81,7 +94,7 @@ open_storage() {
     cache_open=1
   else
     # A cleared cache does not invalidate saved metadata or an external background.
-    (( STATUS )) && [[ ! -e $CACHE_DIR && ! -L $CACHE_DIR ]]
+    (( STATUS )) && missing_directory "$CACHE_DIR"
   fi
 }
 
@@ -91,18 +104,21 @@ one_json() {
   jq -cs "if length == 1 and (.[0] | $1) then .[0] else error(\"unexpected JSON\") end"
 }
 
-# Prints a regular state file of at most STATE_MAX_BYTES without following a
-# symlink or waiting on a FIFO, so no other file can stand in for it. base64
-# carries the exact bytes, which command substitution would strip. Fails otherwise.
+# Missing or invalid state uses the supplied default. A read error on a regular
+# file must reach the caller, or startup can mistake it for a first run.
+# base64 carries the exact bytes, which command substitution would strip.
 read_state() {
-  local encoded
-  local padding
+  local encoded padding
 
-  [[ -f $1 && ! -L $1 ]] || return 1
-  encoded=$(dd if="$1" bs=$((STATE_MAX_BYTES + 1)) count=1 iflag=nofollow,nonblock,fullblock status=none \
-    | base64 -w 0) || return 1
-  padding=${encoded##*[!=]}
-  (( ${#encoded} / 4 * 3 - ${#padding} <= STATE_MAX_BYTES )) && base64 -d <<<"$encoded"
+  if [[ -f $1 && ! -L $1 ]]; then
+    encoded=$(dd if="$1" bs=$((STATE_MAX_BYTES + 1)) count=1 iflag=nofollow,nonblock,fullblock status=none 2>/dev/null \
+      | base64 -w 0) || fail "could not read $STATE_DIR/${1##*/}"
+    padding=${encoded##*[!=]}
+    if (( ${#encoded} / 4 * 3 - ${#padding} <= STATE_MAX_BYTES )); then
+      base64 -d <<<"$encoded" | one_json "$2" 2>/dev/null && return 0
+    fi
+  fi
+  printf '%s\n' "$3"
 }
 
 staged_files=()
@@ -388,8 +404,12 @@ RECENT_FILE=/proc/self/fd/9/recent.json
 # current wallpaper only seeds it for state from earlier versions, which kept
 # current.json alone.
 load_state() {
-  current=$(read_state "$CURRENT_FILE" 2>/dev/null | one_json 'type == "object"' 2>/dev/null) || current='null'
-  if recent_file=$(read_state "$RECENT_FILE" 2>/dev/null | one_json 'type == "array"' 2>/dev/null); then
+  recent_file=$(read_state "$RECENT_FILE" 'type == "array"' null)
+  # A change can rebuild current.json when it has the applied history.
+  if (( STATUS )) || [[ $recent_file == null ]]; then
+    current=$(read_state "$CURRENT_FILE" 'type == "object"' null)
+  fi
+  if [[ $recent_file != null ]]; then
     recent=$(jq -c --arg cache "$CACHE_DIR" "$CACHED_WALLPAPER [.[] | select(cached(\$cache))] | $RECENT_COLLAPSE" \
       <<<"$recent_file")
   else
@@ -461,7 +481,7 @@ print_status() {
   if open_storage 2>/dev/null; then
     load_state
     path=$(jq -r --arg cache "$CACHE_DIR" "$CACHED_WALLPAPER if cached(\$cache) then .path else \"\" end" <<<"$current")
-  elif [[ -e $STATE_DIR || -L $STATE_DIR || -L $CACHE_DIR ]]; then
+  elif ! missing_directory "$STATE_DIR" || [[ -L $CACHE_DIR ]]; then
     fail "could not open the plugin cache or state directory safely"
   fi
   if (( cache_open )) && [[ -n $path ]]; then
@@ -533,6 +553,7 @@ if (( PREVIOUS )); then
   exit 0
 fi
 
+history=$(read_state "$HISTORY_FILE" 'type == "array" and all(.[]; type == "string")' '[]')
 if ! wait_for_network; then
   network_unavailable
 fi
@@ -587,9 +608,6 @@ all_candidates=$(jq -c '
 ' <<<"$archive")
 
 (( $(jq 'length' <<<"$all_candidates") > 0 )) || fail "Bing returned no downloadable wallpapers"
-
-history=$(read_state "$HISTORY_FILE" 2>/dev/null \
-  | one_json 'type == "array" and all(.[]; type == "string")' 2>/dev/null) || history='[]'
 
 current_urlbase=$(jq -c '.[0].urlbase // ""' <<<"$recent")
 
