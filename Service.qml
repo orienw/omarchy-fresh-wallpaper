@@ -57,7 +57,9 @@ Item {
   }
 
   readonly property string provider: String(setting("provider", "bing")).trim().toLowerCase()
-  readonly property string market: String(setting("market", "en-US")).trim()
+  // A malformed region stays as written, so the helper's error can name it.
+  readonly property string market: normalizeMarket(setting("market", "en-US"))
+    || String(setting("market", "en-US")).trim()
   readonly property int intervalMinutes: normalizedInterval(setting("intervalMinutes", 1440))
   readonly property bool runOnStart: boolSetting("runOnStart", false)
   readonly property int cacheLimit: intSetting("cacheLimit", 30, 8, 100)

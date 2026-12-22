@@ -76,6 +76,19 @@ ShellRoot {
         return
       }
 
+      // An edited region gets its usual casing. A malformed one reaches the helper, which names it.
+      service.widgetSettings = {market: " en-us "}
+      if (service.market !== "en-US") {
+        root.fail("the region's casing was not corrected: " + service.market)
+        return
+      }
+      service.widgetSettings = {market: "english"}
+      if (service.market !== "english") {
+        root.fail("a malformed region was hidden: " + service.market)
+        return
+      }
+      service.widgetSettings = fakeShell.savedSettings()
+
       // The widget can unload while the service keeps running.
       service.setIntervalMinutes("360")
       service.setMarket("fr-FR")
