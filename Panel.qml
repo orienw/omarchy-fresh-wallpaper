@@ -64,13 +64,13 @@ Panel {
     { value: "10080", label: "Weekly" },
     { value: "43200", label: "Monthly (30 days)" }
   ]
-  // An interval set outside the panel stays listed until a preset replaces it.
+  // An interval or region set outside the panel stays listed until a preset replaces it.
   readonly property var frequencyOptions: frequencyPresets.some(function(option) {
     return option.value === String(configuredInterval)
   }) ? frequencyPresets : frequencyPresets.concat([
     { value: String(configuredInterval), label: "Custom (" + configuredInterval + " min)" }
   ])
-  readonly property var marketOptions: [
+  readonly property var marketPresets: [
     { value: "en-US", label: "United States" },
     { value: "en-GB", label: "United Kingdom" },
     { value: "en-CA", label: "Canada" },
@@ -79,6 +79,11 @@ Panel {
     { value: "fr-FR", label: "France" },
     { value: "ja-JP", label: "Japan" }
   ]
+  readonly property var marketOptions: marketPresets.some(function(option) {
+    return option.value === configuredMarket
+  }) ? marketPresets : marketPresets.concat([
+    { value: configuredMarket, label: "Custom (" + configuredMarket + ")" }
+  ])
 
   function switchPanel(direction) {
     if (bar && typeof bar.switchPanelFrom === "function")
@@ -177,9 +182,10 @@ Panel {
     Qt.callLater(ensureCursorVisible)
   }
   onCursorIndexChanged: Qt.callLater(ensureCursorVisible)
-  // The Frequency list is rebuilt around a Custom interval, which would move
-  // the highlight under an open menu.
+  // These lists are rebuilt around a Custom choice, which would move the
+  // highlight under an open menu.
   onConfiguredIntervalChanged: frequencyDropdown.close()
+  onConfiguredMarketChanged: marketDropdown.close()
 
   Timer {
     interval: 30000

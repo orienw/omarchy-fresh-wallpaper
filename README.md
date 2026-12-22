@@ -96,6 +96,8 @@ Choose the Bing market used for the image collection and metadata:
 omarchy-shell fresh-wallpaper setMarket en-GB
 ```
 
+The panel lists a region that is not one of its choices as **Custom**.
+
 Control whether every Omarchy shell or plugin start forces an additional wallpaper change. This is off by default; the plugin still downloads a wallpaper when no prior state exists:
 
 ```sh

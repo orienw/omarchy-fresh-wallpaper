@@ -223,6 +223,21 @@ ShellRoot {
       root.check(service.market === "en-GB", "Region selection was not applied")
       service.market = "en-CA"
       root.check(region.currentLabel() === "Canada", "Region ignored a service market change")
+      service.market = "es-ES"
+      root.check(region.currentLabel() === "Custom (es-ES)", "Region did not list a market set outside the panel")
+      mouseClick(region, region.width / 2, region.height - Style.spacing.controlHeight / 2)
+      wait(30)
+      keyClick(Qt.Key_Return)
+      wait(30)
+      root.check(service.market === "es-ES", "opening Region moved off a market set outside the panel")
+      mouseClick(region, region.width / 2, region.height - Style.spacing.controlHeight / 2)
+      wait(30)
+      service.market = "it-IT"
+      wait(30)
+      root.check(!region.popupOpen, "Region stayed open after the market changed underneath it")
+      service.market = "en-CA"
+      root.check(region.options.length === panel.marketPresets.length,
+        "Custom stayed listed after a preset region replaced it")
     }
 
     function testRejectedDropdownValues() {
