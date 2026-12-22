@@ -113,6 +113,7 @@ ShellRoot {
         input.testDropdownValues()
         input.testRejectedDropdownValues()
         input.testPhotoText()
+        input.testPhotoRegion()
         input.testEscape()
         input.testShortPanel()
         console.log("UI input tests passed")
@@ -299,6 +300,20 @@ ShellRoot {
       root.check(shows("Verão") && shows("Campeche Beach, Brazil (© MaRabelo/Getty Images)"),
         "a titled photo did not keep its attribution")
       service.currentWallpaper = ({})
+    }
+
+    function testPhotoRegion() {
+      var panel = loader.item
+      function label(region) { return root.find(panel, "text", "BING DAILY  ·  " + region) }
+      service.market = "en-GB"
+      root.check(label("en-GB") !== null, "the chosen region was not shown before the first wallpaper")
+      service.currentWallpaper = ({market: "de-DE"})
+      root.check(label("de-DE") !== null, "the photo was labeled with another region")
+      service.hasExternalBackground = true
+      root.check(!label("de-DE").visible, "an outside background was labeled as a Bing photo")
+      service.hasExternalBackground = false
+      service.currentWallpaper = ({})
+      service.market = "en-US"
     }
 
     function testEscape() {

@@ -312,8 +312,9 @@ Panel {
             }
 
             Text {
+              visible: !root.showingExternalBackground
               width: parent.width
-              text: "BING DAILY  ·  " + root.configuredMarket
+              text: "BING DAILY  ·  " + (root.currentWallpaper.market || root.configuredMarket)
               textFormat: Text.PlainText
               color: Qt.darker(root.foreground, 1.5)
               font.family: root.fontFamily
