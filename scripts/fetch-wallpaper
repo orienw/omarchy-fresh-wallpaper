@@ -497,7 +497,7 @@ print_status() {
   fi
   read_background
   if [[ -n $desktop ]]; then has_background=true; fi
-  if outside_background "$wallpaper_path"; then has_external=true; fi
+  if [[ -n $path ]] && outside_background "$wallpaper_path"; then has_external=true; fi
   if (( cache_open )) && find_previous; then previous_available=true; fi
 
   printf '%s\n' "$current" "$recent" | jq -cn --arg cache "$CACHE_DIR" --arg wallpaper "$wallpaper" \
