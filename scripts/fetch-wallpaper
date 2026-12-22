@@ -613,14 +613,16 @@ all_candidates=$(jq -c '
 
 (( $(jq 'length' <<<"$all_candidates") > 0 )) || fail "Bing returned no downloadable wallpapers"
 
-current_urlbase=$(jq -c '.[0].urlbase // ""' <<<"$recent")
+current_urlbase=$(jq -c '(.[0].urlbase | strings) // ""' <<<"$recent")
 
 # Try unseen photos first. If none is usable, start a new pass without
-# retrying a broken photo or repeating the current one in the same run.
+# retrying a broken photo or repeating the current one in the same run. Bing
+# gives the same photo a new suffix in each region, so compare without it.
 pools=$(jq_inputs '
-  input as $all | input as $seen | input as $current
-  | [$all[] | select(.urlbase != $current or ($all | length) == 1)] as $others
-  | [$others[] | select(.urlbase as $candidate | $seen | index($candidate) | not)] as $unseen
+  def photo: sub("_([A-Za-z]{2,3}-[A-Za-z]{2}|ROW)[0-9]+$"; "");
+  input as $all | (input | map(photo)) as $seen | (input | photo) as $current
+  | [$all[] | select((.urlbase | photo) != $current or ($all | length) == 1)] as $others
+  | [$others[] | select(.urlbase | photo | IN($seen[]) | not)] as $unseen
   | {unseen: $unseen, used: ($others - $unseen)}
 ' "$all_candidates" "$history" "$current_urlbase")
 

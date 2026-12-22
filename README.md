@@ -15,7 +15,7 @@ Its small bar control opens a native configuration panel. Fresh Wallpaper runs i
 - Checks for changes that came due during sleep within a minute of waking; downloading waits for network connectivity.
 - Does not force another change when the Omarchy shell or plugin reloads.
 - Recovers a missing cached wallpaper on startup, while preserving an available background selected outside the plugin.
-- Chooses an image not used yet from Bing's archive of about the last two weeks.
+- Chooses an image not used yet from Bing's archive of about the last two weeks, even after a region change.
 - Prefers the 3840x2160 image and falls back to 1920x1080 when UHD is unavailable.
 - Tries up to three photos per update if both sizes are missing or invalid, favoring unseen photos. A connection failure, rate limit or server outage stops further downloads after curl's retries.
 - Retries UHD on later selections when only a 1080p copy is cached.

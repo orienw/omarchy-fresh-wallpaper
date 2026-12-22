@@ -95,6 +95,28 @@ for pass in 1 2 3; do
   fi
 done
 
+# Bing gives the same photo a new suffix in each region.
+use_case region-switch
+for expected in FirstWallpaper SecondWallpaper; do
+  result=$(PATH="$TEST_TMP/full-passes/bin:$PATH" fetch)
+  [[ $(jq -r .urlbase <<<"$result") == *"$expected"* ]]
+done
+for region in EN-GB ROW; do
+  export TEST_BING_FIXTURE="$TEST_TMP/region-switch/$region.json"
+  jq --arg region "$region" '.images[].urlbase |= sub("_EN-US"; "_" + $region + "9")' \
+    "$TEST_FIXTURE_DIR/bing.json" >"$TEST_BING_FIXTURE"
+done
+for expected in ThirdWallpaper_ROW FirstWallpaper_ROW; do
+  result=$(PATH="$TEST_TMP/full-passes/bin:$PATH" fetch)
+  if [[ $(jq -r .urlbase <<<"$result") != *"$expected"* ]]; then
+    printf 'a region switch repeated a photo before %s\n' "$expected" >&2
+    exit 1
+  fi
+done
+export TEST_BING_FIXTURE="$TEST_TMP/region-switch/EN-GB.json"
+result=$(PATH="$TEST_TMP/full-passes/bin:$PATH" fetch)
+[[ $(jq -r .urlbase <<<"$result") == *SecondWallpaper_EN-GB* ]]
+
 use_case unavailable-image
 export TEST_IMAGE_URL_LOG="$TEST_TMP/unavailable-image/requests"
 export TEST_FAIL_IMAGE=FirstWallpaper
