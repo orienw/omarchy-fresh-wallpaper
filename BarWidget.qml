@@ -67,7 +67,6 @@ BarWidget {
     bar: root.bar
     text: root.wallpaperService && root.wallpaperService.running ? "󰑐" : ""
     active: root.wallpaperService && root.wallpaperService.lastError !== ""
-    textRotation: root.wallpaperService && root.wallpaperService.running ? 45 : 0
     tooltipText: root.wallpaperService && root.wallpaperService.running
       ? "Changing wallpaper..."
       : (root.wallpaperService && root.wallpaperService.lastError !== ""
