@@ -163,7 +163,7 @@ Omarchy shows the incoming changes before updating and validates the plugin. The
 omarchy restart shell
 ```
 
-Omarchy also reloads the plugin on its own, but [that reload keeps running the old version's scheduler, panel, and bar code](https://github.com/omacom/omarchy/issues/21053) until the shell restarts. With **Change on start** left at its default Off setting, the plugin resumes the existing schedule. An overdue change or recovery of a missing cached wallpaper can still start an update after the restart.
+Omarchy also reloads the plugin on its own, but [that reload keeps running the old version's scheduler, panel, and bar code](https://github.com/omacom/omarchy/issues/6981) until the shell restarts. With **Change on start** left at its default Off setting, the plugin resumes the existing schedule. An overdue change or recovery of a missing cached wallpaper can still start an update after the restart.
 
 ## Remove
 
