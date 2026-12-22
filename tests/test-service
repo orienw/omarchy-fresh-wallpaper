@@ -12,11 +12,12 @@ FIRST_RUN_STATE=$(mktemp -d /tmp/fresh-wallpaper-first-run-state.XXXXXX)
 DUE_STARTUP_STATE=$(mktemp -d /tmp/fresh-wallpaper-due-startup-state.XXXXXX)
 DUE_STARTUP_LOG=$(mktemp /tmp/fresh-wallpaper-due-startup-log.XXXXXX)
 FREQUENCY_STATE=$(mktemp -d /tmp/fresh-wallpaper-frequency.XXXXXX)
+SETTINGS_STATE=$(mktemp -d /tmp/fresh-wallpaper-settings.XXXXXX)
 OFFLINE_STATE=$(mktemp -d /tmp/fresh-wallpaper-offline-state.XXXXXX)
 RECOVERY_STATE=$(mktemp -d /tmp/fresh-wallpaper-recovery.XXXXXX)
 BOUNDS_STATE=$(mktemp -d /tmp/fresh-wallpaper-bounds.XXXXXX)
 trap 'rm -rf -- "$TEST_RUNTIME" "$TEST_STATE" "$TEST_CACHE" "$FIRST_RUN_STATE" \
-  "$DUE_STARTUP_STATE" "$FREQUENCY_STATE" "$OFFLINE_STATE" "$RECOVERY_STATE" "$BOUNDS_STATE"; rm -f -- "$DUE_STARTUP_LOG"' EXIT
+  "$DUE_STARTUP_STATE" "$FREQUENCY_STATE" "$SETTINGS_STATE" "$OFFLINE_STATE" "$RECOVERY_STATE" "$BOUNDS_STATE"; rm -f -- "$DUE_STARTUP_LOG"' EXIT
 
 # The service only trusts wallpapers in the helper's cache.
 export XDG_CACHE_HOME="$TEST_CACHE"
@@ -86,6 +87,20 @@ if ! grep -q 'service frequency tests passed' <<<"$frequency_output"; then
 fi
 if [[ $(wc -l <"$FREQUENCY_STATE/fetch.log") -ne 1 ]]; then
   printf 'choosing a frequency started an extra fetch\n' >&2
+  exit 1
+fi
+
+mkdir -p "$SETTINGS_STATE/omarchy/fresh-wallpaper"
+cp -- "$STATE_DIR/current.json" "$SETTINGS_STATE/omarchy/fresh-wallpaper/current.json"
+settings_output=$(
+  WAYLAND_DISPLAY= \
+  XDG_RUNTIME_DIR="$TEST_RUNTIME" \
+  XDG_STATE_HOME="$SETTINGS_STATE" \
+  QT_QPA_PLATFORM=offscreen \
+    quickshell --no-color -p "$TEST_DIR/test-settings.qml" 2>&1
+)
+if ! grep -q 'service settings tests passed' <<<"$settings_output"; then
+  printf '%s\n' "$settings_output" >&2
   exit 1
 fi
 
@@ -313,4 +328,4 @@ SH
   fi
 done
 
-printf 'service schedule, frequency, first-run, startup, offline, recovery, and bounds tests passed\n'
+printf 'service schedule, frequency, settings, first-run, startup, offline, recovery, and bounds tests passed\n'

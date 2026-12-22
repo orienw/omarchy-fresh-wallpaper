@@ -24,7 +24,7 @@ ShellRoot {
     property string market: "en-US"
     property int intervalMinutes: 1440
     property bool runOnStart: false
-    property var settings: ({})
+    property var widgetSettings: ({})
     property bool hasExternalBackground: false
     // A service could still name an outside background. The panel must not load it.
     property string externalBackgroundPath: Quickshell.env("FRESH_WALLPAPER_TEST_IMAGE")
@@ -123,7 +123,7 @@ ShellRoot {
         return
       }
       widget.settings = {intervalMinutes: 43200, market: "en-GB"}
-      if (fakeService.settings.intervalMinutes !== 43200 || fakeService.settings.market !== "en-GB") {
+      if (fakeService.widgetSettings.intervalMinutes !== 43200 || fakeService.widgetSettings.market !== "en-GB") {
         root.fail("bar settings did not reach the service")
         return
       }

@@ -18,7 +18,7 @@ BarWidget {
   function injectPanel() {
     // Omarchy gives services a bar config one change behind, so the widget
     // passes its own settings on.
-    if (wallpaperService) wallpaperService.settings = root.settings
+    if (wallpaperService) wallpaperService.widgetSettings = root.settings
     var target = panelLoader.item
     if (!target) return
     target.bar = root.bar

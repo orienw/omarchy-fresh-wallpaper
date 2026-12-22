@@ -29,7 +29,12 @@ Item {
   // Covers any other background. The panel never previews one.
   property bool hasExternalBackground: false
 
-  property var settings: findSettings()
+  readonly property var shellSettings: findSettings()
+  // The bar widget's copy, which is current while the shell's is one change behind.
+  property var widgetSettings: null
+  // The last settings saved here. They count until either of the others changes.
+  property var savedSettings: null
+  readonly property var settings: savedSettings || widgetSettings || shellSettings
 
   function findSettings() {
     var config = shell && shell.shellConfig ? shell.shellConfig : null
@@ -414,7 +419,9 @@ Item {
         next.intervalOrigin = {minutes: value, chosenAtMs: now}
       else delete next.intervalOrigin
     }
-    return shell.updateEntryInline(pluginId, next) === true
+    if (shell.updateEntryInline(pluginId, next) !== true) return false
+    savedSettings = next
+    return true
   }
 
   function setProvider(value) {
@@ -494,6 +501,8 @@ Item {
 
   onManifestChanged: Qt.callLater(initialize)
   onShellChanged: Qt.callLater(initialize)
+  onShellSettingsChanged: savedSettings = null
+  onWidgetSettingsChanged: savedSettings = null
   onIntervalMinutesChanged: rescheduleForInterval()
   Component.onCompleted: Qt.callLater(initialize)
 
