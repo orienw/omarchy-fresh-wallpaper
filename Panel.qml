@@ -31,6 +31,7 @@ Panel {
     : wallpaperService ? String(wallpaperService.previewWallpaperPath || "") : ""
   readonly property bool previewPlaceholderVisible: previewImage.status !== Image.Ready
   readonly property bool busy: wallpaperService ? wallpaperService.running : false
+  readonly property var photoText: describePhoto(currentWallpaper)
   readonly property string learnMoreUrl: showingExternalBackground
     ? ""
     : bingLink(currentWallpaper.copyrightLink)
@@ -114,6 +115,16 @@ Panel {
     if (top < offset) offset = top
     else if (bottom > offset + panelFlick.height) offset = bottom - panelFlick.height
     panelFlick.contentY = Math.max(0, Math.min(offset, panelFlick.contentHeight - panelFlick.height))
+  }
+
+  // Bing titles every photo "Info" in regions without their own edition. The
+  // description before the credit then becomes the heading.
+  function describePhoto(wallpaper) {
+    var title = String(wallpaper.title || "")
+    var copyright = String(wallpaper.copyright || "")
+    if (title !== "" && title !== "Info") return {title: title, copyright: copyright}
+    var parts = /^(.*\S)\s+(\(©.*)$/.exec(copyright)
+    return parts ? {title: parts[1], copyright: parts[2]} : {title: "", copyright: copyright}
   }
 
   // Bing's attribution links point at a Bing search about the photo. Older
@@ -266,7 +277,7 @@ Panel {
               width: parent.width
               text: root.showingExternalBackground
                 ? "Another background"
-                : root.currentWallpaper.title || "Fresh Wallpaper"
+                : root.photoText.title || "Fresh Wallpaper"
               textFormat: Text.PlainText
               color: root.foreground
               font.family: root.fontFamily
@@ -317,7 +328,7 @@ Panel {
         Text {
           visible: text !== ""
           width: parent.width
-          text: root.showingExternalBackground ? "" : root.currentWallpaper.copyright || ""
+          text: root.showingExternalBackground ? "" : root.photoText.copyright
           textFormat: Text.PlainText
           color: Qt.darker(root.foreground, 1.4)
           font.family: root.fontFamily

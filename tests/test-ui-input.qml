@@ -112,6 +112,7 @@ ShellRoot {
         input.testDropdownFocus()
         input.testDropdownValues()
         input.testRejectedDropdownValues()
+        input.testPhotoText()
         input.testEscape()
         input.testShortPanel()
         console.log("UI input tests passed")
@@ -279,6 +280,25 @@ ShellRoot {
       service.market = "en-CA"
       root.check(frequency.currentLabel() === "Weekly" && region.currentLabel() === "Canada",
         "dropdown bindings stopped following service changes after a rejected save")
+    }
+
+    function testPhotoText() {
+      var panel = loader.item
+      function shows(text) { return root.find(panel, "text", text) !== null }
+      root.check(shows("Fresh Wallpaper") && shows("Waiting for the first wallpaper"),
+        "the panel did not wait for the first wallpaper")
+
+      // Bing titles every photo "Info" in regions such as Australia.
+      service.currentWallpaper = ({title: "Info", copyright: "Campeche Beach, Brazil (© MaRabelo/Getty Images)"})
+      root.check(shows("Campeche Beach, Brazil") && shows("(© MaRabelo/Getty Images)") && !shows("Info"),
+        "a photo without a title did not show its description")
+      service.currentWallpaper = ({title: "Info", copyright: "A photo without a credit"})
+      root.check(shows("Fresh Wallpaper") && shows("A photo without a credit"),
+        "a photo without a title or credit lost its description")
+      service.currentWallpaper = ({title: "Verão", copyright: "Campeche Beach, Brazil (© MaRabelo/Getty Images)"})
+      root.check(shows("Verão") && shows("Campeche Beach, Brazil (© MaRabelo/Getty Images)"),
+        "a titled photo did not keep its attribution")
+      service.currentWallpaper = ({})
     }
 
     function testEscape() {
