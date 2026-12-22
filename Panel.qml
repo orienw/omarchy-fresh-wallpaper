@@ -97,6 +97,11 @@ Panel {
     return true
   }
 
+  // Source is the nearest control where another Enter press changes nothing.
+  function leaveDisabledButton() {
+    if (!cursorEnabled(cursorIndex)) cursorIndex = sourceCursorIndex
+  }
+
   function moveCursor(delta) {
     var next = cursorIndex + delta
     while (next > 0 && next < startupCursorIndex && !cursorEnabled(next)) next += delta
@@ -182,6 +187,8 @@ Panel {
     Qt.callLater(ensureCursorVisible)
   }
   onCursorIndexChanged: Qt.callLater(ensureCursorVisible)
+  onPreviousAvailableChanged: leaveDisabledButton()
+  onLearnMoreUrlChanged: leaveDisabledButton()
   // These lists are rebuilt around a Custom choice, which would move the
   // highlight under an open menu.
   onConfiguredIntervalChanged: frequencyDropdown.close()

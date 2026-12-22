@@ -114,6 +114,7 @@ ShellRoot {
         input.testRejectedDropdownValues()
         input.testPhotoText()
         input.testPhotoRegion()
+        input.testDisabledButton()
         input.testEscape()
         input.testShortPanel()
         console.log("UI input tests passed")
@@ -329,6 +330,24 @@ ShellRoot {
       service.hasExternalBackground = false
       service.currentWallpaper = ({})
       service.market = "en-US"
+    }
+
+    function testDisabledButton() {
+      var panel = loader.item
+      service.previousAvailable = true
+      panel.cursorIndex = panel.previousCursorIndex
+      keyClick(Qt.Key_Return)
+      root.check(service.previousCalls === 1, "Enter did not restore the previous wallpaper")
+      service.previousAvailable = false
+      root.check(panel.cursorIndex === panel.sourceCursorIndex, "the highlight stayed on a disabled Previous button")
+
+      service.currentWallpaper = ({copyrightLink: "https://www.bing.com/search?q=aspens"})
+      panel.cursorIndex = panel.learnMoreCursorIndex
+      service.hasExternalBackground = true
+      root.check(panel.cursorIndex === panel.sourceCursorIndex, "the highlight stayed on a disabled Learn more button")
+      service.hasExternalBackground = false
+      service.currentWallpaper = ({})
+      panel.cursorIndex = 0
     }
 
     function testEscape() {
