@@ -8,6 +8,25 @@ permissions:
   contents: read
 
 jobs:
+  # The downloader uses mocks and never loads the Omarchy checkout.
+  downloader:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    container: &arch archlinux@sha256:4d20337386fe97f8da4f9815250ea19adbb813db31a8e2cf47d9c8dceefd6c7b # base, 2026-12-22
+
+    steps:
+      - name: Install test dependencies
+        run: pacman -Syu --noconfirm --needed curl diffutils file git jq libjpeg-turbo python
+
+      - &checkout
+        name: Check out the exact revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run offline downloader tests
+        run: tests/test-fetch-wallpaper
+
   validate:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -15,18 +34,15 @@ jobs:
       fail-fast: false
       matrix:
         omarchy: [v4.0.6, v4.6.3]
-    container: archlinux@sha256:4d20337386fe97f8da4f9815250ea19adbb813db31a8e2cf47d9c8dceefd6c7b # base, 2026-12-22
+    container: *arch
 
     steps:
       - name: Install test dependencies
         run: >-
           pacman -Syu --noconfirm --needed
-          curl diffutils file git jq libjpeg-turbo python quickshell qt6-declarative qt6-svg weston
+          curl git jq libjpeg-turbo python quickshell qt6-declarative qt6-svg weston
 
-      - name: Check out the exact revision
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - name: Check out Omarchy ${{ matrix.omarchy }}
         run: >-
@@ -42,12 +58,11 @@ jobs:
           tests/lint-qml
           test "$(jq -r '.version' manifest.json)" = "$(sed -n 's/^VERSION="\([^"]*\)"$/\1/p' scripts/fetch-wallpaper)"
 
-      - name: Run offline service and downloader tests
+      - name: Run offline service and panel input tests
         env:
           OMARCHY_PATH: ${{ runner.temp }}/omarchy
         run: |
           set -euo pipefail
-          tests/test-fetch-wallpaper
           tests/test-service
           tests/test-ui-input
 
