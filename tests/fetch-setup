@@ -1,0 +1,40 @@
+PROJECT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+TEST_TMP=$(mktemp -d)
+trap 'printf "%s:%s (%s) failed: %s\n" "$0" "$LINENO" "${case_name:-setup}" "$BASH_COMMAND" >&2' ERR
+trap 'rm -rf -- "$TEST_TMP"' EXIT
+
+export PATH="$PROJECT_DIR/tests/mocks:$PATH"
+export TEST_FIXTURE_DIR="$PROJECT_DIR/tests/fixtures"
+
+use_case() {
+  case_name="$1"
+
+  export XDG_CACHE_HOME="$TEST_TMP/$case_name/cache"
+  export XDG_STATE_HOME="$TEST_TMP/$case_name/state"
+  export TEST_APPLY_LOG="$TEST_TMP/$case_name/applied.log"
+  export TEST_SHELL_LOG="$TEST_TMP/$case_name/shell.log"
+  unset TEST_BING_FIXTURE TEST_BING_OLDER_FIXTURE TEST_FAIL_OLDER_ARCHIVE \
+    TEST_IMAGE_URL_LOG TEST_IMAGE_FIXTURE TEST_FAIL_IMAGE TEST_IMAGE_ERROR TEST_IMAGE_HTTP TEST_OFFLINE TEST_OVERSIZE_IMAGE \
+    TEST_APPLY_MTIME_LOG TEST_SELECTED_BACKGROUND TEST_SHELL_FAIL
+  mkdir -p "$(dirname "$TEST_APPLY_LOG")"
+  : >"$TEST_APPLY_LOG"
+}
+
+fetch() {
+  "$PROJECT_DIR/scripts/fetch-wallpaper" --provider bing --market en-US --background "$XDG_STATE_HOME/background" "$@"
+}
+
+# Choose deterministically when the order matters to a regression.
+ordered_fetch() {
+  PATH="$TEST_FIXTURE_DIR/bin:$PATH" fetch "$@"
+}
+
+# The shell treats this exit as nothing to restore rather than a failure.
+expect_nothing_to_restore() {
+  local status=0
+  fetch --previous >/dev/null 2>&1 || status=$?
+  if [[ $status -ne 66 ]]; then
+    printf '%s: Previous exited %s, expected 66\n' "$1" "$status" >&2
+    exit 1
+  fi
+}

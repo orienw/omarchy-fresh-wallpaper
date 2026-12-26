@@ -1,0 +1,226 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+source "$(dirname "${BASH_SOURCE[0]}")/fetch-setup"
+
+use_case unavailable-image
+export TEST_IMAGE_URL_LOG="$TEST_TMP/unavailable-image/requests"
+export TEST_FAIL_IMAGE=FirstWallpaper
+for expected in SecondWallpaper ThirdWallpaper SecondWallpaper; do
+  : >"$TEST_IMAGE_URL_LOG"
+  result=$(ordered_fetch 2>"$TEST_TMP/unavailable-image/error")
+  [[ ! -s $TEST_TMP/unavailable-image/error ]]
+  [[ $(jq -r .urlbase <<<"$result") == *"$expected"* ]]
+  [[ $(grep -c FirstWallpaper "$TEST_IMAGE_URL_LOG") -eq 2 ]]
+done
+# The third pick started a new pass. Only the successful choice counts.
+jq -e 'length == 1 and (.[0] | contains("SecondWallpaper"))' \
+  "$XDG_STATE_HOME/omarchy/fresh-wallpaper/history.json" >/dev/null
+[[ $(wc -l <"$TEST_APPLY_LOG") -eq 3 ]]
+unset TEST_FAIL_IMAGE
+result=$(ordered_fetch)
+[[ $(jq -r .urlbase <<<"$result") == *FirstWallpaper* ]]
+
+use_case download-errors
+export TEST_IMAGE_URL_LOG="$TEST_TMP/download-errors/requests"
+export TEST_FAIL_IMAGE=Wallpaper
+# A failed write, lost connection, access denial, rate limit or outage stops the run.
+for failure in 23:000 6:000 28:000 22:403 22:429 22:503; do
+  : >"$TEST_IMAGE_URL_LOG"
+  if TEST_IMAGE_ERROR=${failure%:*} TEST_IMAGE_HTTP=${failure#*:} fetch >/dev/null 2>"$TEST_TMP/download-errors/error"; then
+    printf 'download error %s unexpectedly succeeded\n' "$failure" >&2
+    exit 1
+  fi
+  [[ $(cat "$TEST_TMP/download-errors/error") == "fresh-wallpaper: curl: (${failure%:*}) test download failure" ]]
+  [[ $(wc -l <"$TEST_IMAGE_URL_LOG") -eq 1 && ! -s $TEST_APPLY_LOG ]]
+done
+export TEST_BING_OLDER_FIXTURE=bing-older.json
+: >"$TEST_IMAGE_URL_LOG"
+if fetch >/dev/null 2>&1; then exit 1; fi
+[[ $(wc -l <"$TEST_IMAGE_URL_LOG") -eq 6 && ! -s $TEST_APPLY_LOG ]]
+
+for error in 1 47; do
+  use_case "redirect-$error"
+  result=$(TEST_FAIL_IMAGE=_UHD.jpg TEST_IMAGE_ERROR=$error fetch)
+  jq -e '.imageUrl | endswith("_1920x1080.jpg")' >/dev/null <<<"$result"
+done
+
+# The wallpaper is marked used before Omarchy reads it, so its modification time
+# does not change under a desktop that has just decoded it. Backdating it first
+# keeps the check independent of timestamp granularity.
+backdate() {
+  touch -h -d @0 -- "$1"
+  backdated=$(stat -Lc '%y' -- "$1")
+}
+marked_before_apply() {
+  local seen
+  seen=$(tail -n 1 "$TEST_APPLY_MTIME_LOG")
+  if [[ $seen == "$backdated" || $seen != "$(stat -Lc '%y' -- "$1")" ]]; then
+    printf '%s did not mark the wallpaper used before Omarchy read it\n' "$2" >&2
+    exit 1
+  fi
+}
+use_case apply-mtime
+export TEST_BING_FIXTURE=bing-single.json
+export TEST_APPLY_MTIME_LOG="$TEST_TMP/apply-mtime/mtime.log"
+applied=$(fetch | jq -r '.path')
+backdate "$applied"
+[[ $(fetch | jq -r '.path') == "$applied" ]]
+marked_before_apply "$applied" 'A change'
+unset TEST_BING_FIXTURE
+picks=()
+for pick in 1 2; do
+  picks+=("$(ordered_fetch | jq -r '.path')")
+done
+backdate "${picks[0]}"
+[[ $(fetch --previous | jq -r '.path') == "${picks[0]}" ]]
+marked_before_apply "${picks[0]}" 'Previous'
+
+# A download never lands inside a directory that a cache symlink points to.
+use_case linked-download
+export TEST_BING_FIXTURE=bing-single.json
+linked_entry="$XDG_CACHE_HOME/omarchy/fresh-wallpaper/bing-20260817-OnlyWallpaper_EN-US0000000001-UHD.jpg"
+mkdir -p "$(dirname "$linked_entry")" "$TEST_TMP/linked-download/outside"
+ln -s -- "$TEST_TMP/linked-download/outside" "$linked_entry"
+downloaded=$(fetch --no-apply | jq -r '.path')
+if [[ $downloaded != "$linked_entry" || -L $downloaded || ! -f $downloaded \
+    || -n $(ls -A -- "$TEST_TMP/linked-download/outside") ]]; then
+  printf 'a download followed a symlinked cache entry\n' >&2
+  exit 1
+fi
+
+use_case fallback
+export TEST_BING_FIXTURE=bing-single.json
+export TEST_FAIL_IMAGE=_UHD.jpg
+export TEST_IMAGE_HTTP=410
+export TEST_IMAGE_URL_LOG="$TEST_TMP/fallback/image-urls.log"
+: >"$TEST_IMAGE_URL_LOG"
+fallback=$(fetch --no-apply)
+jq -e '.imageUrl | endswith("_1920x1080.jpg")' >/dev/null <<<"$fallback"
+grep -q '_UHD.jpg$' "$TEST_IMAGE_URL_LOG"
+grep -q '_1920x1080.jpg$' "$TEST_IMAGE_URL_LOG"
+
+fallback_again=$(fetch --no-apply)
+jq -e '.imageUrl | endswith("_1920x1080.jpg")' >/dev/null <<<"$fallback_again"
+[[ $(jq -r '.path' <<<"$fallback_again") == "$(jq -r '.path' <<<"$fallback")" ]]
+[[ $(wc -l <"$TEST_IMAGE_URL_LOG") -eq 3 ]]
+
+unset TEST_FAIL_IMAGE TEST_IMAGE_HTTP
+offline_fallback=$(TEST_FAIL_IMAGE=_UHD.jpg TEST_IMAGE_ERROR=6 fetch --no-apply)
+[[ $(jq -r '.path' <<<"$offline_fallback") == "$(jq -r '.path' <<<"$fallback")" ]]
+[[ $(wc -l <"$TEST_IMAGE_URL_LOG") -eq 4 ]]
+upgraded=$(fetch --no-apply)
+jq -e '.imageUrl | endswith("_UHD.jpg")' >/dev/null <<<"$upgraded"
+[[ $(jq -r '.path' <<<"$upgraded") != "$(jq -r '.path' <<<"$fallback")" ]]
+[[ $(wc -l <"$TEST_IMAGE_URL_LOG") -eq 5 ]]
+fetch --no-apply >/dev/null
+[[ $(wc -l <"$TEST_IMAGE_URL_LOG") -eq 5 ]]
+[[ $(find "$XDG_CACHE_HOME" -name '.download.*' | wc -l) -eq 0 ]]
+
+use_case legacy-cache
+export TEST_BING_FIXTURE=bing-single.json
+export TEST_IMAGE_URL_LOG="$TEST_TMP/legacy-cache/image-urls.log"
+legacy_path="$XDG_CACHE_HOME/omarchy/fresh-wallpaper/bing-20260817-OnlyWallpaper_EN-US0000000001.jpg"
+mkdir -p "$(dirname "$legacy_path")"
+cp -- "$TEST_FIXTURE_DIR/wallpaper.jpg" "$legacy_path"
+fresh=$(fetch --no-apply)
+[[ $(jq -r '.path' <<<"$fresh") != "$legacy_path" ]]
+grep -q '_UHD.jpg$' "$TEST_IMAGE_URL_LOG"
+[[ -f $legacy_path ]]
+
+use_case prune
+prune_cache_dir="$XDG_CACHE_HOME/omarchy/fresh-wallpaper"
+prune_state_dir="$XDG_STATE_HOME/omarchy/fresh-wallpaper"
+protected_path="$prune_cache_dir/bing-20260815-ThirdWallpaper_EN-US0000000003-UHD.jpg"
+mkdir -p "$prune_cache_dir" "$prune_state_dir"
+cp -- "$TEST_FIXTURE_DIR/wallpaper.jpg" "$protected_path"
+touch -d '2026-01-01 00:00:00 UTC' "$protected_path"
+for i in 1 2 3 4 5 6 7 8; do
+  printf 'newer cache entry %s\n' "$i" >"$prune_cache_dir/bing-extra-$i.jpg"
+  touch -d "2026-08-17 00:0${i}:00 UTC" "$prune_cache_dir/bing-extra-$i.jpg"
+done
+printf '%s\n' '["/th?id=OHR.FirstWallpaper_EN-US0000000001","/th?id=OHR.SecondWallpaper_EN-US0000000002"]' \
+  >"$prune_state_dir/history.json"
+printf '%s\n' '{"urlbase":"/th?id=OHR.FirstWallpaper_EN-US0000000001"}' \
+  >"$prune_state_dir/current.json"
+
+pruned=$(fetch --cache-limit 8)
+[[ $(jq -r '.path' <<<"$pruned") == "$protected_path" ]]
+[[ -f $protected_path ]]
+[[ $(find "$prune_cache_dir" -maxdepth 1 -type f -name 'bing-*.jpg' | wc -l) -eq 8 ]]
+[[ ! -e $prune_cache_dir/bing-extra-1.jpg ]]
+
+use_case invalid-image
+export TEST_IMAGE_FIXTURE=preview.svg
+if fetch --no-apply >/dev/null 2>&1; then
+  printf 'invalid image unexpectedly succeeded\n' >&2
+  exit 1
+fi
+
+use_case truncated-image
+export TEST_IMAGE_FIXTURE=truncated.jpg
+export TEST_IMAGE_URL_LOG="$TEST_TMP/truncated-image/requests"
+[[ $(file --brief --mime-type "$TEST_FIXTURE_DIR/$TEST_IMAGE_FIXTURE") == image/jpeg ]]
+if fetch >/dev/null 2>&1; then
+  printf 'truncated JPEG unexpectedly succeeded\n' >&2
+  exit 1
+fi
+[[ ! -s $TEST_APPLY_LOG ]]
+[[ ! -e $XDG_STATE_HOME/omarchy/fresh-wallpaper/current.json ]]
+[[ $(sort -u "$TEST_IMAGE_URL_LOG" | wc -l) -eq 6 ]]
+[[ $(wc -l <"$TEST_IMAGE_URL_LOG") -eq 6 ]]
+[[ -z $(find "$XDG_CACHE_HOME" -name '.download.*') ]]
+
+use_case corrupt-cache
+export TEST_BING_FIXTURE=bing-single.json
+cached=$(fetch)
+cached_path=$(jq -r '.path' <<<"$cached")
+cp -- "$TEST_FIXTURE_DIR/truncated.jpg" "$cached_path"
+repaired=$(fetch)
+[[ $(jq -r '.path' <<<"$repaired") == "$cached_path" ]]
+djpeg -strict -outfile /dev/null "$cached_path"
+[[ $(wc -l <"$TEST_APPLY_LOG") -eq 2 ]]
+
+use_case oversized-image
+export TEST_OVERSIZE_IMAGE=1
+if fetch --no-apply >/dev/null 2>&1; then
+  printf 'oversized image unexpectedly succeeded\n' >&2
+  exit 1
+fi
+
+use_case numeric-options
+numeric_cache="$XDG_CACHE_HOME/omarchy/fresh-wallpaper"
+mkdir -p "$numeric_cache"
+for i in {1..12}; do
+  printf 'cached\n' >"$numeric_cache/bing-extra-$i.jpg"
+done
+fetch --cache-limit 00010 --network-wait-seconds 00008 >/dev/null
+[[ $(find "$numeric_cache" -maxdepth 1 -name 'bing-*.jpg' | wc -l) -eq 10 ]]
+fetch --cache-limit 08 --network-wait-seconds 0000 >/dev/null
+[[ $(find "$numeric_cache" -maxdepth 1 -name 'bing-*.jpg' | wc -l) -eq 8 ]]
+fetch --status --cache-limit 000100 --network-wait-seconds 003600 >/dev/null
+
+for value in 0 7 101 000101 18446744073709551624; do
+  if fetch --status --cache-limit "$value" >/dev/null 2>&1; then
+    printf 'out-of-range cache limit %s unexpectedly succeeded\n' "$value" >&2
+    exit 1
+  fi
+done
+for value in 3601 0003601 18446744073709551616; do
+  if fetch --status --network-wait-seconds "$value" >/dev/null 2>&1; then
+    printf 'out-of-range network wait %s unexpectedly succeeded\n' "$value" >&2
+    exit 1
+  fi
+done
+
+use_case offline
+export TEST_OFFLINE=1
+offline_status=0
+fetch --no-apply --network-wait-seconds 0 >/dev/null 2>&1 || offline_status=$?
+if [[ $offline_status -ne 75 ]]; then
+  printf 'offline fetch exited %s, expected 75\n' "$offline_status" >&2
+  exit 1
+fi
+
+printf 'downloads tests passed\n'

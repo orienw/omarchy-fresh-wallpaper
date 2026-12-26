@@ -1,0 +1,359 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+source "$(dirname "${BASH_SOURCE[0]}")/fetch-setup"
+
+use_case staged-save
+mkdir -p "$TEST_TMP/staged-save/bin"
+cat >"$TEST_TMP/staged-save/bin/python3" <<PYTHON
+#!/bin/sh
+case "\$3" in
+  *recent.json.tmp.*) exit 1 ;;
+esac
+exec $(command -v python3) "\$@"
+PYTHON
+chmod +x "$TEST_TMP/staged-save/bin/python3"
+fetch >/dev/null
+saved_current=$(cat "$XDG_STATE_HOME/omarchy/fresh-wallpaper/current.json")
+if PATH="$TEST_TMP/staged-save/bin:$PATH" fetch >/dev/null 2>&1; then
+  printf 'an update that could not save its state unexpectedly succeeded\n' >&2
+  exit 1
+fi
+if [[ $(wc -l <"$TEST_APPLY_LOG") -ne 1 \
+    || $(cat "$XDG_STATE_HOME/omarchy/fresh-wallpaper/current.json") != "$saved_current" ]]; then
+  printf 'a failed state save still changed the desktop or current wallpaper\n' >&2
+  exit 1
+fi
+[[ -z $(find "$XDG_STATE_HOME/omarchy/fresh-wallpaper" -name '*.tmp.*') ]]
+
+use_case long-metadata
+long_fixture="$TEST_TMP/long-metadata/bing.json"
+head -c 150000 /dev/zero | tr '\0' x \
+  | jq -Rs --slurpfile base "$TEST_FIXTURE_DIR/bing.json" \
+    '. as $long | $base[0] | .images |= map(.title = $long[:1024] | .copyright = $long)' >"$long_fixture"
+export TEST_BING_FIXTURE=$long_fixture
+long_first=$(fetch)
+jq -e '(.title | length) == 1024 and .copyright == ""' >/dev/null <<<"$long_first"
+fetch >/dev/null
+[[ $(jq 'length' "$XDG_STATE_HOME/omarchy/fresh-wallpaper/recent.json") -eq 2 ]]
+[[ $(fetch --previous | jq -r '.path') == "$(jq -r '.path' <<<"$long_first")" ]]
+[[ $(jq 'length' "$XDG_STATE_HOME/omarchy/fresh-wallpaper/recent.json") -eq 1 ]]
+
+use_case untrusted-state
+state_dir="$XDG_STATE_HOME/omarchy/fresh-wallpaper"
+cache_dir="$XDG_CACHE_HOME/omarchy/fresh-wallpaper"
+outside="$TEST_TMP/untrusted-state/outside"
+mkdir -p "$outside"
+refresh() {
+  ordered_fetch >/dev/null
+}
+# Untrusted state counts as no history, so there is nothing to restore.
+previous_rejects() {
+  local status=0
+  timeout 20 "$PROJECT_DIR/scripts/fetch-wallpaper" --previous --background "$XDG_STATE_HOME/background" >/dev/null 2>&1 || status=$?
+  if (( status != 66 )); then
+    printf 'Previous exited %s with %s\n' "$status" "$1" >&2
+    exit 1
+  fi
+}
+
+refresh
+refresh
+printf 'keep\n' >"$outside/lock"
+ln -sf -- "$outside/lock" "$state_dir/.lock"
+for name in current recent history; do
+  mv -- "$state_dir/$name.json" "$outside/$name.json"
+  ln -s -- "$outside/$name.json" "$state_dir/$name.json"
+done
+outside_sum=$(cat -- "$outside"/* | sha256sum)
+previous_rejects 'symlinked state files'
+refresh
+[[ ! -L $state_dir/current.json && ! -L $state_dir/recent.json && ! -L $state_dir/history.json ]]
+if [[ $(cat -- "$outside"/* | sha256sum) != "$outside_sum" ]]; then
+  printf 'the helper wrote through a symlinked state or lock file\n' >&2
+  exit 1
+fi
+
+mkdir -p -- "$outside/directory"
+rm -f -- "$state_dir/current.json"
+ln -s -- "$outside/directory" "$state_dir/current.json"
+refresh
+if [[ -L $state_dir/current.json || ! -f $state_dir/current.json || -n $(ls -A -- "$outside/directory") ]]; then
+  printf 'the helper saved state into a symlinked directory\n' >&2
+  exit 1
+fi
+
+refresh
+cp -- "$state_dir/recent.json" "$TEST_TMP/untrusted-state/recent.saved"
+{ cat -- "$state_dir/recent.json"; head -c 270000 /dev/zero | tr '\0' '\n'; } >"$TEST_TMP/untrusted-state/padded"
+mv -- "$TEST_TMP/untrusted-state/padded" "$state_dir/recent.json"
+previous_rejects 'an oversized Previous history'
+
+rm -f -- "$state_dir/recent.json"
+mkfifo -- "$state_dir/recent.json"
+previous_rejects 'an empty FIFO Previous history'
+# Another reader keeps the data buffered after the writer closes, so a read
+# would get the whole history and then end of file.
+exec 7<>"$state_dir/recent.json" 8<"$state_dir/recent.json"
+cat -- "$TEST_TMP/untrusted-state/recent.saved" >&7
+exec 7>&-
+previous_rejects 'a FIFO Previous history holding data'
+exec 8<&-
+refresh
+[[ -f $state_dir/recent.json && ! -p $state_dir/recent.json ]]
+
+# A near-limit history from an earlier version is trimmed rather than saved over
+# the limit, which would lose it on the next read.
+refresh
+jq -c --argjson n "$((262144 - 40 - $(wc -c <"$state_dir/recent.json")))" '.[1].pad = ("x" * $n)' \
+  "$state_dir/recent.json" >"$TEST_TMP/untrusted-state/legacy"
+mv -- "$TEST_TMP/untrusted-state/legacy" "$state_dir/recent.json"
+(( $(wc -c <"$state_dir/recent.json") <= 262144 ))
+kept=$(jq -r '.[0].path' "$state_dir/recent.json")
+refresh
+(( $(wc -c <"$state_dir/recent.json") <= 262144 ))
+if [[ $(fetch --previous | jq -r '.path') != "$kept" ]]; then
+  printf 'a near-limit history was not trimmed to fit\n' >&2
+  exit 1
+fi
+
+foreign="$outside/bing-20260101-Foreign_EN-US0000000000-UHD.jpg"
+linked="$cache_dir/bing-20260102-Linked_EN-US0000000000-UHD.jpg"
+relative="bing-20260103-Relative_EN-US0000000000-UHD.jpg"
+long="$cache_dir/bing-20260104-$(printf 'L%.0s' {1..121})-UHD.jpg"
+oversized="$cache_dir/bing-20260105-Oversized_EN-US0000000000-UHD.jpg"
+{
+  printf '\xff\xd8'
+  for segment in {1..820}; do
+    printf '\xff\xfe\xff\xff'
+    head -c 65533 /dev/zero
+  done
+  tail -c +3 -- "$TEST_FIXTURE_DIR/wallpaper.jpg"
+} >"$oversized"
+djpeg -strict -outfile /dev/null "$oversized"
+(( $(stat -c %s -- "$oversized") > 52428800 ))
+cp -- "$TEST_FIXTURE_DIR/wallpaper.jpg" "$foreign"
+cp -- "$TEST_FIXTURE_DIR/wallpaper.jpg" "$outside/$relative"
+cp -- "$TEST_FIXTURE_DIR/wallpaper.jpg" "$long"
+ln -s -- "$foreign" "$linked"
+jq -c --arg foreign "$foreign" --arg linked "$linked" --arg relative "$relative" --arg long "$long" \
+  --arg oversized "$oversized" \
+  '[.[0], {path: $foreign}, {path: $linked}, {path: $relative}, {path: $long}, {path: $oversized}]' \
+  "$state_dir/recent.json" >"$TEST_TMP/untrusted-state/recent.json"
+mv -- "$TEST_TMP/untrusted-state/recent.json" "$state_dir/recent.json"
+(cd -- "$outside" && previous_rejects 'wallpapers it cannot trust')
+
+for linked_dir in state cache; do
+  use_case "linked-$linked_dir-dir"
+  fetch >/dev/null
+  fetch >/dev/null
+  if [[ $linked_dir == state ]]; then
+    plugin_dir="$XDG_STATE_HOME/omarchy/fresh-wallpaper"
+  else
+    plugin_dir="$XDG_CACHE_HOME/omarchy/fresh-wallpaper"
+  fi
+  mv -- "$plugin_dir" "$plugin_dir.real"
+  ln -s -- "$plugin_dir.real" "$plugin_dir"
+  : >"$TEST_APPLY_LOG"
+  before=$(find "$plugin_dir.real" -printf '%P %s\n' | sort)
+  if fetch --status >/dev/null 2>&1; then
+    printf 'status accepted a symlinked %s directory\n' "$linked_dir" >&2
+    exit 1
+  fi
+  if fetch >/dev/null 2>&1 || [[ -s $TEST_APPLY_LOG || $(find "$plugin_dir.real" -printf '%P %s\n' | sort) != "$before" ]]; then
+    printf 'the helper used a symlinked %s directory\n' "$linked_dir" >&2
+    exit 1
+  fi
+done
+
+use_case status
+status() {
+  fetch --status --background "$TEST_TMP/status/background"
+}
+jq -e '. == {current: null, recentCount: 0, previousAvailable: false, wallpaper: "", cached: false, hasBackground: false, hasExternal: false}' \
+  >/dev/null <<<"$(status)"
+# Before the first wallpaper, the theme's background stands in for nothing.
+jq -e '.current == null and .hasBackground and (.hasExternal | not)' \
+  >/dev/null <<<"$(fetch --status --background "$TEST_FIXTURE_DIR/wallpaper.jpg")"
+if fetch --status --previous >/dev/null 2>&1 || fetch --status --no-apply >/dev/null 2>&1; then
+  printf 'status accepted --previous or --no-apply\n' >&2
+  exit 1
+fi
+picks=()
+for pick in 1 2; do
+  picks+=("$(ordered_fetch | jq -r '.path')")
+done
+jq -e --arg path "${picks[1]}" \
+  '.current.path == $path and .recentCount == 2 and .previousAvailable and .wallpaper == $path and .cached and .hasBackground == false and .hasExternal == false' \
+  >/dev/null <<<"$(status)"
+
+# The desktop shows this wallpaper, another image, a FIFO, an oversized image, or
+# a video. All but the FIFO count as outside backgrounds, and none is ever named
+# for a preview, so the panel never presents the saved wallpaper in their place.
+ln -s -- "${picks[1]}" "$TEST_TMP/status/background"
+jq -e '.hasBackground and (.hasExternal | not)' >/dev/null <<<"$(status)"
+ln -sfn -- "$TEST_FIXTURE_DIR/wallpaper.jpg" "$TEST_TMP/status/background"
+jq -e --arg path "$TEST_FIXTURE_DIR/wallpaper.jpg" \
+  '.hasBackground and .hasExternal and (has("external") | not) and ([.. | strings] | index($path) | not)' \
+  >/dev/null <<<"$(status)"
+mkfifo -- "$TEST_TMP/status/fifo"
+ln -sfn -- "$TEST_TMP/status/fifo" "$TEST_TMP/status/background"
+jq -e '(.hasBackground | not) and (.hasExternal | not)' >/dev/null <<<"$(status)"
+truncate -s 60M -- "$TEST_TMP/status/large.jpg"
+head -c 16 /dev/zero >"$TEST_TMP/status/small.mp4"
+for outside in large.jpg small.mp4; do
+  ln -sfn -- "$TEST_TMP/status/$outside" "$TEST_TMP/status/background"
+  jq -e '.hasBackground and .hasExternal' >/dev/null <<<"$(status)"
+done
+# Only Omarchy's own link asks the shell for a pending selection.
+if [[ -e $TEST_SHELL_LOG ]]; then
+  printf 'status asked the shell about a link Omarchy does not use\n' >&2
+  exit 1
+fi
+
+# The saved wallpaper has a high-DPI companion in the cache, which Qt could load
+# in its place. The status reports the wallpaper as cached without naming it.
+ln -sfn -- "${picks[1]}" "$TEST_TMP/status/background"
+for companion in "${picks[1]%.jpg}@2x.jpg" "${picks[1]%.jpg}@9x.jpg"; do
+  : >"$companion"
+  jq -e '.wallpaper == "" and .cached and (.hasExternal | not)' >/dev/null <<<"$(status)"
+  rm -- "$companion"
+done
+: >"${picks[1]%/*}/unrelated@2x.jpg"
+jq -e --arg path "${picks[1]}" '.wallpaper == $path and .cached' >/dev/null <<<"$(status)"
+rm -- "${picks[1]%/*}/unrelated@2x.jpg"
+
+# The wallpaper file is a symlink out of the cache, or oversized. Neither is
+# previewed, not even as the desktop background.
+ln -sfn -- "$TEST_FIXTURE_DIR/wallpaper.jpg" "${picks[1]}"
+ln -sfn -- "${picks[1]}" "$TEST_TMP/status/background"
+jq -e --arg path "${picks[1]}" '.current.path == $path and .wallpaper == "" and (.cached | not) and (.hasExternal | not)' \
+  >/dev/null <<<"$(status)"
+rm -f -- "${picks[1]}"
+truncate -s 60M -- "${picks[1]}"
+jq -e '.wallpaper == "" and (.cached | not) and (.hasExternal | not)' >/dev/null <<<"$(status)"
+
+use_case missing-cache-status
+fetch >/dev/null
+saved=$(fetch)
+rm -r -- "$XDG_CACHE_HOME"
+jq -e --arg path "$(jq -r '.path' <<<"$saved")" \
+  '.current.path == $path and .recentCount == 2 and (.previousAvailable | not) and .wallpaper == "" and (.cached | not) and .hasBackground and .hasExternal' \
+  >/dev/null <<<"$(fetch --status --background "$TEST_FIXTURE_DIR/wallpaper.jpg")"
+[[ ! -e $XDG_CACHE_HOME ]]
+recovered=$(fetch | jq -r .path)
+ln -s -- "$recovered" "$XDG_STATE_HOME/background"
+jq -e '.cached and (.previousAvailable | not)' >/dev/null <<<"$(fetch --status)"
+expect_nothing_to_restore 'Previous after recovering just one image'
+ln -sfn -- "$TEST_FIXTURE_DIR/wallpaper.jpg" "$XDG_STATE_HOME/background"
+jq -e '.previousAvailable' >/dev/null <<<"$(fetch --status)"
+[[ $(fetch --previous | jq -r .path) == "$recovered" ]]
+
+use_case partial-cache
+first_path=$(fetch | jq -r .path)
+middle_path=$(fetch | jq -r .path)
+latest_path=$(fetch | jq -r .path)
+rm -- "$middle_path"
+ln -s -- "$latest_path" "$XDG_STATE_HOME/background"
+jq -e '.previousAvailable' >/dev/null <<<"$(fetch --status)"
+[[ $(fetch --previous | jq -r .path) == "$first_path" ]]
+
+# The CI container runs as root. Drop its ability to bypass permission bits.
+permission_args=()
+if (( EUID == 0 )); then
+  permission_args=(setpriv --bounding-set=-dac_override,-dac_read_search)
+fi
+permission_fetch() {
+  "${permission_args[@]}" "$PROJECT_DIR/scripts/fetch-wallpaper" --background "$XDG_STATE_HOME/background" "$@"
+}
+
+use_case permissions
+saved_path=$(fetch | jq -r .path)
+ln -s -- "$TEST_FIXTURE_DIR/wallpaper.jpg" "$XDG_STATE_HOME/background"
+chmod 000 "$saved_path"
+jq -e '(.cached or .previousAvailable) | not' >/dev/null <<<"$(permission_fetch --status)"
+for parent in "$XDG_STATE_HOME/omarchy" "$XDG_CACHE_HOME/omarchy"; do
+  chmod 000 "$parent"
+  result=0
+  permission_fetch --status >/dev/null 2>&1 || result=$?
+  chmod 700 "$parent"
+  if (( result == 0 )); then
+    printf 'status treated an inaccessible parent as missing: %s\n' "$parent" >&2
+    exit 1
+  fi
+done
+
+use_case unreadable-state
+state_dir="$XDG_STATE_HOME/omarchy/fresh-wallpaper"
+older=$(fetch | jq -r .path)
+newer=$(fetch | jq -r .path)
+ln -s -- "$newer" "$XDG_STATE_HOME/background"
+chmod 000 "$state_dir/current.json"
+if permission_fetch --status >/dev/null 2>"$TEST_TMP/read-error"; then exit 1; fi
+[[ $(cat "$TEST_TMP/read-error") == "fresh-wallpaper: could not read $state_dir/current.json" ]]
+[[ $(permission_fetch --previous | jq -r .path) == "$older" ]]
+[[ $(jq -r .path "$state_dir/current.json") == "$older" ]]
+chmod 000 "$state_dir/current.json"
+permission_fetch >/dev/null
+[[ $(jq -r '.[1].path' "$state_dir/recent.json") == "$older" ]]
+
+# Never replace unreadable history with an empty list. The error must also
+# precede the network check, which would exit 75 while offline.
+before=$(sha256sum "$state_dir"/*.json "$TEST_APPLY_LOG")
+for name in recent history; do
+  chmod 000 "$state_dir/$name.json"
+  result=0
+  TEST_OFFLINE=1 permission_fetch --network-wait-seconds 0 >/dev/null 2>"$TEST_TMP/read-error" || result=$?
+  [[ $result == 1 && $(cat "$TEST_TMP/read-error") == "fresh-wallpaper: could not read $state_dir/$name.json" ]]
+  if [[ $name == recent ]] && permission_fetch --previous >/dev/null 2>&1; then exit 1; fi
+  chmod 600 "$state_dir/$name.json"
+  [[ $(sha256sum "$state_dir"/*.json "$TEST_APPLY_LOG") == "$before" ]]
+done
+
+# Omarchy 4.6 moves its background link only once the transition allows it, so
+# the wallpaper just applied can still be the shell's pending selection.
+use_case pending-selection
+pending_home="$TEST_TMP/pending-selection/home"
+desktop_link="$pending_home/.local/state/omarchy/current/background"
+mkdir -p "${desktop_link%/*}"
+on_desktop() {
+  HOME=$pending_home fetch "$@" --background "$desktop_link"
+}
+picks=()
+for pick in 1 2; do
+  picks+=("$(ordered_fetch | jq -r '.path')")
+done
+export TEST_SELECTED_BACKGROUND=${picks[1]}
+ln -sfn -- "$TEST_FIXTURE_DIR/wallpaper.jpg" "$desktop_link"
+if ! jq -e '.hasBackground and (.hasExternal | not)' >/dev/null <<<"$(on_desktop --status)"; then
+  printf 'status reported a pending wallpaper as another background\n' >&2
+  exit 1
+fi
+rm -- "$desktop_link"
+jq -e '.hasBackground and (.hasExternal | not)' >/dev/null <<<"$(on_desktop --status)"
+export TEST_SHELL_FAIL=1
+jq -e '(.hasBackground | not) and (.hasExternal | not)' >/dev/null <<<"$(on_desktop --status)"
+ln -sfn -- "$TEST_FIXTURE_DIR/wallpaper.jpg" "$desktop_link"
+jq -e '.hasBackground and .hasExternal' >/dev/null <<<"$(on_desktop --status)"
+unset TEST_SHELL_FAIL
+# When the link still names our wallpaper, an outside selection already counts.
+ln -sfn -- "${picks[1]}" "$desktop_link"
+TEST_SELECTED_BACKGROUND="$TEST_FIXTURE_DIR/wallpaper.jpg"
+jq -e '.hasBackground and .hasExternal' >/dev/null <<<"$(on_desktop --status)"
+[[ $(on_desktop --previous | jq -r '.path') == "${picks[1]}" ]]
+[[ $(on_desktop --status | jq '.recentCount') -eq 2 ]]
+# Older shells and unavailable selections leave the link in charge.
+for answer in "Function not found: selectedBackground" "" "$pending_home/missing.jpg"; do
+  TEST_SELECTED_BACKGROUND=$answer
+  jq -e '.hasBackground and (.hasExternal | not)' >/dev/null <<<"$(on_desktop --status)"
+done
+# Previous while the link lags goes back one, not to the wallpaper just applied.
+ln -sfn -- "$TEST_FIXTURE_DIR/wallpaper.jpg" "$desktop_link"
+TEST_SELECTED_BACKGROUND=${picks[1]}
+if [[ $(on_desktop --previous | jq -r '.path') != "${picks[0]}" ]]; then
+  printf 'Previous restored the pending wallpaper instead of going back\n' >&2
+  exit 1
+fi
+
+printf 'state tests passed\n'

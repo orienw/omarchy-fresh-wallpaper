@@ -187,11 +187,24 @@ omarchy plugin validate .
 tests/lint-qml
 ```
 
-Run the downloader and scheduler tests without network access or desktop changes:
+Run the downloader, scheduler, and offscreen panel input tests without network access or desktop changes:
 
 ```sh
 tests/test-fetch-wallpaper
 tests/test-service
+tests/test-ui-input
+```
+
+For a focused helper change, run one downloader group directly. The full command runs all seven in parallel, up to four at a time.
+
+```sh
+tests/test-rotation
+tests/test-previous
+tests/test-state
+tests/test-downloads
+tests/test-storage-races
+tests/test-temp-files
+tests/test-jpeg-limits
 ```
 
 From an active, unlocked Omarchy Wayland session, smoke-test the real panel and bar widget types. The panel stays closed and no settings are changed:

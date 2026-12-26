@@ -1,0 +1,6 @@
+#!/bin/sh
+# Deterministic stand-in for `shuf -i 0-N -n 1`: TEST_SHUF_INDEX, capped at N.
+max=${2#0-}
+index=${TEST_SHUF_INDEX:-0}
+[ "$index" -le "$max" ] || index=$max
+printf '%s\n' "$index"
