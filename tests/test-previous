@@ -7,14 +7,15 @@ source "$(dirname "${BASH_SOURCE[0]}")/fetch-setup"
 use_case previous
 export TEST_BING_OLDER_FIXTURE=bing-older.json
 expect_nothing_to_restore 'previous without an earlier wallpaper'
-if fetch --previous --no-apply >/dev/null 2>&1; then
-  printf 'previous without applying unexpectedly succeeded\n' >&2
-  exit 1
-fi
 picks=()
 for pick in 1 2 3; do
   picks+=("$(ordered_fetch | jq -r '.path')")
 done
+# With no history, even a helper that ignored --no-apply would exit 66.
+if fetch --previous --no-apply >/dev/null 2>&1; then
+  printf 'previous without applying unexpectedly succeeded\n' >&2
+  exit 1
+fi
 back=$(fetch --previous)
 [[ $(jq -r '.path' <<<"$back") == "${picks[1]}" ]]
 jq -e '.applied == true and (.title | length) > 0' >/dev/null <<<"$back"

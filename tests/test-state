@@ -170,14 +170,14 @@ jq -e '. == {current: null, recentCount: 0, previousAvailable: false, wallpaper:
 # Before the first wallpaper, the theme's background stands in for nothing.
 jq -e '.current == null and .hasBackground and (.hasExternal | not)' \
   >/dev/null <<<"$(fetch --status --background "$TEST_FIXTURE_DIR/wallpaper.jpg")"
-if fetch --status --previous >/dev/null 2>&1 || fetch --status --no-apply >/dev/null 2>&1; then
-  printf 'status accepted --previous or --no-apply\n' >&2
-  exit 1
-fi
 picks=()
 for pick in 1 2; do
   picks+=("$(ordered_fetch | jq -r '.path')")
 done
+if fetch --status --previous >/dev/null 2>&1 || fetch --status --no-apply >/dev/null 2>&1; then
+  printf 'status accepted --previous or --no-apply\n' >&2
+  exit 1
+fi
 jq -e --arg path "${picks[1]}" \
   '.current.path == $path and .recentCount == 2 and .previousAvailable and .wallpaper == $path and .cached and .hasBackground == false and .hasExternal == false' \
   >/dev/null <<<"$(status)"
