@@ -45,9 +45,12 @@ jobs:
       - *checkout
 
       - name: Check out Omarchy ${{ matrix.omarchy }}
-        run: >-
-          git clone --quiet --depth 1 --branch ${{ matrix.omarchy }}
-          https://github.com/omacom/omarchy.git "$RUNNER_TEMP/omarchy"
+        run: |
+          git clone --quiet --depth 1 --branch ${{ matrix.omarchy }} --filter=blob:none --no-checkout \
+            https://github.com/omacom/omarchy.git "$RUNNER_TEMP/omarchy"
+          cd "$RUNNER_TEMP/omarchy"
+          git sparse-checkout set --no-cone /shell/ /bin/omarchy-plugin-validate
+          git checkout --quiet
 
       - name: Validate manifest and QML
         env:
