@@ -3,7 +3,6 @@
 import os
 import shutil
 import signal
-import subprocess
 import sys
 import tempfile
 
@@ -22,6 +21,8 @@ try:
     )
     with os.fdopen(fd, "wb") as output:
         if len(sys.argv) > 2:
+            import subprocess
+
             result = subprocess.run(sys.argv[2:], stdout=output)
             if result.returncode:
                 raise SystemExit(result.returncode)
