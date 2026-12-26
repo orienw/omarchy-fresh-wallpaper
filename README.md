@@ -207,7 +207,9 @@ tests/test-temp-files
 tests/test-jpeg-limits
 ```
 
-To run a single service scenario, use its name, for example `tests/test-service frequency` or `tests/test-service settings`.
+While editing `Service.qml`, run a single scenario such as `tests/test-service frequency` or `tests/test-service settings`. For `Panel.qml` input changes, start with `tests/test-ui-input`. Run the full affected suites before committing.
+
+The downloader tests use mocks and read the version from `manifest.json`. A QML-only edit or a different `OMARCHY_PATH` doesn't invalidate a passing downloader run. The service tests also exercise the real helper's status output, so run them when that contract changes.
 
 Smoke-test the real panel and bar widget types from an unlocked Omarchy Wayland session. The panel stays closed and no settings are changed:
 
@@ -219,6 +221,25 @@ On a headless machine with Sway installed, run the same smoke test on a private 
 
 ```sh
 scripts/smoke-headless
+```
+
+To check another release, reuse a tag from a sibling Omarchy checkout. This Bash example extracts only the shell and its validator. Use `tests/test-ui` for the last step if you're in an unlocked Wayland session.
+
+```bash
+(
+  set -euo pipefail
+  work="$HOME/.cache/work/omarchy-fresh-wallpaper"
+  mkdir -p "$work"
+  export OMARCHY_PATH
+  OMARCHY_PATH=$(mktemp -d "$work/omarchy.XXXXXX")
+  trap 'rm -rf -- "$OMARCHY_PATH"' EXIT
+  git -C ../omarchy archive v4.0.6 shell bin/omarchy-plugin-validate | tar -x -C "$OMARCHY_PATH"
+  "$OMARCHY_PATH/bin/omarchy-plugin-validate" .
+  tests/lint-qml
+  tests/test-service
+  tests/test-ui-input
+  scripts/smoke-headless
+)
 ```
 
 Probe the live Bing source without changing the wallpaper:
