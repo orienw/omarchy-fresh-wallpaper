@@ -210,7 +210,9 @@ SH
     esac
     run_service bounds 'bounds test'
     if [[ $scenario == status-backoff ]]; then
-      [[ $(cat "$FRESH_WALLPAPER_TEST_STATUS_LOG") -eq 3 ]]
+      # Allow early Qt timer ticks. Slow machines can take longer than 1s, then 2s.
+      jq -se 'length == 3 and .[1] - .[0] >= 0.9 and .[2] - .[1] >= 1.8' \
+        "$FRESH_WALLPAPER_TEST_STATUS_LOG" >/dev/null
       [[ $(grep -c 'could not read the wallpaper status' <<<"$output") -eq 1 ]]
     fi
     if [[ $scenario == status-manual ]]; then

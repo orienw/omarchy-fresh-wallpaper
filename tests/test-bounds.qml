@@ -63,7 +63,7 @@ ShellRoot {
             ? "" : "status recovery repeated a failed refresh")
           return
         }
-        if (!root.expectRecovery && (service.lastTrigger !== "" || service.running)) {
+        if ((!root.statusRetried || !root.expectRecovery) && (service.lastTrigger !== "" || service.running)) {
           root.finish("a failed status triggered a wallpaper change")
           return
         }
