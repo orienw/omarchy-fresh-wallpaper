@@ -15,6 +15,8 @@ user_agent=""
 head=0
 write_out=""
 show_error=0
+fail=0
+location=0
 
 while (( $# > 0 )); do
   case "$1" in
@@ -69,7 +71,15 @@ while (( $# > 0 )); do
       show_error=1
       shift
       ;;
-    --fail | --silent | --location)
+    --fail)
+      fail=1
+      shift
+      ;;
+    --location)
+      location=1
+      shift
+      ;;
+    --silent)
       shift
       ;;
     *)
@@ -83,17 +93,20 @@ if [[ ${TEST_OFFLINE:-0} == 1 ]]; then
   exit 6
 fi
 
+[[ $location == 1 && $proto == "=https" && $proto_redir == "=https" && $max_redirs == 3 ]] || exit 2
 if [[ $url == "https://www.bing.com/" || $url == "https://www.bing.com" ]]; then
-  [[ $head == 1 && $proto == "=https" && $proto_redir == "=https" && $max_redirs == 3 \
+  version=$(jq -er .version "${BASH_SOURCE[0]%/*}/../../manifest.json")
+  [[ $head == 1 && $output == /dev/null \
     && $connect_timeout == 3 && $max_time == 8 && $retry == 0 \
-    && $user_agent == "omarchy-fresh-wallpaper/0.2.5" && $output == /dev/null ]] || exit 2
+    && $user_agent == "omarchy-fresh-wallpaper/$version" ]] || exit 2
+  if [[ -n ${TEST_NETWORK_LOG:-} ]]; then echo probe >>"$TEST_NETWORK_LOG"; fi
   exit 0
 fi
 
-[[ $head == 0 ]] || exit 2
+[[ $head == 0 && $fail == 1 ]] || exit 2
 error_format='%{onerror}%{stderr}curl: (%{exitcode}) %{errormsg}\n'
-if [[ $url == *HPImageArchive.aspx* ]]; then
-  [[ $proto == "=https" && $proto_redir == "=https" && $max_redirs == 3 \
+if [[ $url == "https://www.bing.com/HPImageArchive.aspx?"* ]]; then
+  [[ "&${url#*\?}&" == *"&mkt=${TEST_MARKET:-en-US}&"* \
     && $max_filesize == 2097152 && $show_error == 0 && $write_out == "$error_format" ]] || exit 2
   fixture=${TEST_BING_FIXTURE:-bing.json}
   if [[ $url == *"&idx=7&"* ]]; then
@@ -108,7 +121,7 @@ if [[ $url == *HPImageArchive.aspx* ]]; then
 fi
 
 [[ -n $output ]] || exit 1
-[[ $proto == "=https" && $proto_redir == "=https" && $max_redirs == 3 \
+[[ $url == "https://www.bing.com/th?id=OHR."*.jpg \
   && $max_filesize == 52428800 && $write_out == "${error_format}%{response_code}\n" ]] || exit 2
 if [[ -n ${TEST_IMAGE_URL_LOG:-} ]]; then
   printf '%s\n' "$url" >> "$TEST_IMAGE_URL_LOG"

@@ -190,6 +190,7 @@ if fetch --no-apply >/dev/null 2>&1; then
 fi
 
 use_case numeric-options
+export TEST_NETWORK_LOG="$TEST_TMP/numeric-options/network"
 numeric_cache="$XDG_CACHE_HOME/omarchy/fresh-wallpaper"
 mkdir -p "$numeric_cache"
 for i in {1..12}; do
@@ -199,6 +200,8 @@ fetch --cache-limit 00010 --network-wait-seconds 00008 >/dev/null
 [[ $(find "$numeric_cache" -maxdepth 1 -name 'bing-*.jpg' | wc -l) -eq 10 ]]
 fetch --cache-limit 08 --network-wait-seconds 0000 >/dev/null
 [[ $(find "$numeric_cache" -maxdepth 1 -name 'bing-*.jpg' | wc -l) -eq 8 ]]
+[[ $(cat "$TEST_NETWORK_LOG") == $'nm-online\nprobe\nprobe' ]]
+unset TEST_NETWORK_LOG
 fetch --status --cache-limit 000100 --network-wait-seconds 003600 >/dev/null
 
 for value in 0 7 101 000101 18446744073709551624; do

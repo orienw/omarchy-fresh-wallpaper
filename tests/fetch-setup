@@ -21,7 +21,8 @@ use_case() {
 }
 
 fetch() {
-  "$PROJECT_DIR/scripts/fetch-wallpaper" --provider bing --market en-US --background "$XDG_STATE_HOME/background" "$@"
+  "$PROJECT_DIR/scripts/fetch-wallpaper" --provider bing --market "${TEST_MARKET:-en-US}" \
+    --network-wait-seconds 0 --background "$XDG_STATE_HOME/background" "$@"
 }
 
 # Choose deterministically when the order matters to a regression.

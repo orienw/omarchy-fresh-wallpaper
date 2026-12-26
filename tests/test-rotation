@@ -74,15 +74,16 @@ for region in EN-GB ROW; do
     "$TEST_FIXTURE_DIR/bing.json" >"$TEST_BING_FIXTURE"
 done
 for expected in ThirdWallpaper_ROW FirstWallpaper_ROW; do
-  result=$(ordered_fetch)
+  result=$(TEST_MARKET=en-AU ordered_fetch)
+  jq -e '.market == "en-AU"' >/dev/null <<<"$result"
   if [[ $(jq -r .urlbase <<<"$result") != *"$expected"* ]]; then
     printf 'a region switch repeated a photo before %s\n' "$expected" >&2
     exit 1
   fi
 done
 export TEST_BING_FIXTURE="$TEST_TMP/region-switch/EN-GB.json"
-result=$(ordered_fetch)
-[[ $(jq -r .urlbase <<<"$result") == *SecondWallpaper_EN-GB* ]]
+result=$(TEST_MARKET=en-GB ordered_fetch)
+jq -e '.market == "en-GB" and (.urlbase | contains("SecondWallpaper_EN-GB"))' >/dev/null <<<"$result"
 
 use_case large-archive
 export TEST_BING_FIXTURE="$TEST_TMP/large-archive/archive.json"
