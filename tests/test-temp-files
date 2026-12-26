@@ -98,7 +98,7 @@ for storage in state cache; do
   done
 done
 
-"$TEST_REAL_PYTHON" - "$(dirname "$HELPER")/write-temp" "$TEST_ROOT" <<'PYTHON'
+"$TEST_REAL_PYTHON" -I - "$(dirname "$HELPER")/write-temp" "$TEST_ROOT" <<'PYTHON'
 import os
 from pathlib import Path
 import signal
@@ -159,7 +159,7 @@ printf 'partial\n' >"$cache_dir/.download.stale"
 printf 'untouched\n' >"$TEST_ROOT/stale-victim"
 ln -s -- "$TEST_ROOT/stale-victim" "$cache_dir/.download.link"
 touch "$state_dir/unrelated.tmp.file" "$cache_dir/.download.directory/keep"
-"$HELPER" --status >/dev/null
+"$HELPER" --status --background "$TEST_ROOT/background" >/dev/null
 [[ -f $state_dir/current.json.tmp.stale && -f $cache_dir/.download.stale ]]
 "$HELPER" --no-apply >/dev/null
 [[ -z $(find "$state_dir" -maxdepth 1 -name '*.json.tmp.*') ]]
