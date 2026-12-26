@@ -4,6 +4,10 @@ import Quickshell
 ShellRoot {
   id: root
 
+  readonly property string scenario: Quickshell.env("FRESH_WALLPAPER_TEST_STARTUP")
+  readonly property bool offline: scenario === "offline"
+  readonly property bool overdue: scenario === "startup"
+  readonly property string trigger: overdue ? "startup" : "first-run"
   property bool finished: false
 
   function fail(message) {
@@ -15,20 +19,11 @@ ShellRoot {
   QtObject {
     id: fakeShell
 
-    property var shellConfig: ({
-      bar: {
-        layout: {
-          left: [],
-          center: [],
-          right: [{
-            id: "io.github.orienw.fresh-wallpaper",
-            intervalMinutes: 15,
-            runOnStart: true
-          }]
-        }
-      },
-      plugins: []
-    })
+    property var shellConfig: ({bar: {layout: {right: [{
+      id: "io.github.orienw.fresh-wallpaper",
+      intervalMinutes: root.offline ? 0 : root.overdue ? 15 : 1440,
+      runOnStart: root.overdue
+    }]}}})
   }
 
   Loader {
@@ -47,27 +42,39 @@ ShellRoot {
     repeat: true
     onTriggered: {
       var service = serviceLoader.item
-      if (!service || service.lastTrigger !== "startup" || service.running) return
-      if (service.currentWallpaper.path !== Quickshell.env("FRESH_WALLPAPER_TEST_IMAGE")) {
-        root.fail("startup wallpaper was not loaded")
+      if (!service || !service.initialized || service.pendingStartupTrigger !== "" || service.running) return
+      stop()
+      if (service.lastTrigger !== root.trigger) {
+        root.fail("expected " + root.trigger + ", got " + service.lastTrigger)
         return
       }
-      stop()
+      if (root.offline) {
+        var remaining = service.scheduledAtMs() - Date.now()
+        if (service.lastError !== "" || service.failureNotified
+            || remaining < 4000 || remaining > 5000 || service.statusPayload().nextRunAt === null) {
+          root.fail("offline first-run was not deferred in manual mode: " + remaining)
+          return
+        }
+      } else if (service.currentWallpaper.path !== Quickshell.env("FRESH_WALLPAPER_TEST_IMAGE")
+                 || service.lastError !== "" || service.lastSuccessMs === 0) {
+        root.fail("startup wallpaper was not loaded: " + service.lastError)
+        return
+      }
       service.checkSchedule()
-      if (service.running || service.pendingStartupTrigger !== "" || service.lastTrigger !== "startup") {
+      if (service.running || service.pendingStartupTrigger !== "" || service.lastTrigger !== root.trigger) {
         root.fail("startup launched a second refresh")
         return
       }
-      console.log("service overdue startup test passed")
+      console.log("service startup test passed")
       root.finished = true
       Qt.quit()
     }
   }
 
   Timer {
-    interval: 4000
+    interval: 5000
     running: true
     repeat: false
-    onTriggered: if (!root.finished) root.fail("overdue startup test timed out")
+    onTriggered: if (!root.finished) root.fail(root.scenario + " timed out")
   }
 }

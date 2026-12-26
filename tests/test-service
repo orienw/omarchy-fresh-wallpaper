@@ -93,16 +93,17 @@ case $scenario in
     write_state "$FRESH_WALLPAPER_TEST_IMAGE"
     run_service settings 'settings tests'
     ;;
-  first-run)
-    run_service first-run 'first-run test'
-    ;;
-  startup)
-    write_state "$FRESH_WALLPAPER_TEST_IMAGE" 2020-01-01T00:00:00Z
-    run_service startup 'overdue startup test'
-    [[ $(wc -l <"$FRESH_WALLPAPER_TEST_FETCH_LOG") -eq 1 ]]
-    ;;
-  offline)
-    FRESH_WALLPAPER_TEST_DEFER=1 run_service offline 'offline deferral test'
+  first-run | startup | offline)
+    if [[ $scenario == startup ]]; then
+      old_image="$CACHE_DIR/bing-20200101-Old-UHD.jpg"
+      cp "$FRESH_WALLPAPER_TEST_IMAGE" "$old_image"
+      write_state "$old_image" 2020-01-01T00:00:00Z
+    elif [[ $scenario == offline ]]; then
+      export FRESH_WALLPAPER_TEST_DEFER=1
+    fi
+    FRESH_WALLPAPER_TEST_STARTUP=$scenario run_service startup 'startup test'
+    [[ $(wc -l <"$FRESH_WALLPAPER_TEST_FETCH_LOG") -eq 1 && ! -s $XDG_STATE_HOME/notifications ]]
+    grep -Eq -- '(^| )--network-wait-seconds 60( |$)' "$FRESH_WALLPAPER_TEST_FETCH_LOG"
     ;;
   missing | replaced | missing-cache | companion)
     if [[ $scenario == missing-cache || $scenario == companion ]]; then
