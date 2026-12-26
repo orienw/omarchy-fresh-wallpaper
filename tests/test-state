@@ -48,15 +48,6 @@ mkdir -p "$outside"
 refresh() {
   ordered_fetch >/dev/null
 }
-# Untrusted state counts as no history, so there is nothing to restore.
-previous_rejects() {
-  local status=0
-  timeout 20 "$PROJECT_DIR/scripts/fetch-wallpaper" --previous --background "$XDG_STATE_HOME/background" >/dev/null 2>&1 || status=$?
-  if (( status != 66 )); then
-    printf 'Previous exited %s with %s\n' "$status" "$1" >&2
-    exit 1
-  fi
-}
 
 refresh
 refresh
@@ -67,7 +58,7 @@ for name in current recent history; do
   ln -s -- "$outside/$name.json" "$state_dir/$name.json"
 done
 outside_sum=$(cat -- "$outside"/* | sha256sum)
-previous_rejects 'symlinked state files'
+expect_nothing_to_restore 'symlinked state files'
 refresh
 [[ ! -L $state_dir/current.json && ! -L $state_dir/recent.json && ! -L $state_dir/history.json ]]
 if [[ $(cat -- "$outside"/* | sha256sum) != "$outside_sum" ]]; then
@@ -88,17 +79,17 @@ refresh
 cp -- "$state_dir/recent.json" "$TEST_TMP/untrusted-state/recent.saved"
 { cat -- "$state_dir/recent.json"; head -c 270000 /dev/zero | tr '\0' '\n'; } >"$TEST_TMP/untrusted-state/padded"
 mv -- "$TEST_TMP/untrusted-state/padded" "$state_dir/recent.json"
-previous_rejects 'an oversized Previous history'
+expect_nothing_to_restore 'an oversized Previous history'
 
 rm -f -- "$state_dir/recent.json"
 mkfifo -- "$state_dir/recent.json"
-previous_rejects 'an empty FIFO Previous history'
+expect_nothing_to_restore 'an empty FIFO Previous history'
 # Another reader keeps the data buffered after the writer closes, so a read
 # would get the whole history and then end of file.
 exec 7<>"$state_dir/recent.json" 8<"$state_dir/recent.json"
 cat -- "$TEST_TMP/untrusted-state/recent.saved" >&7
 exec 7>&-
-previous_rejects 'a FIFO Previous history holding data'
+expect_nothing_to_restore 'a FIFO Previous history holding data'
 exec 8<&-
 refresh
 [[ -f $state_dir/recent.json && ! -p $state_dir/recent.json ]]
@@ -123,14 +114,18 @@ linked="$cache_dir/bing-20260102-Linked_EN-US0000000000-UHD.jpg"
 relative="bing-20260103-Relative_EN-US0000000000-UHD.jpg"
 long="$cache_dir/bing-20260104-$(printf 'L%.0s' {1..121})-UHD.jpg"
 oversized="$cache_dir/bing-20260105-Oversized_EN-US0000000000-UHD.jpg"
-{
-  printf '\xff\xd8'
-  for segment in {1..820}; do
-    printf '\xff\xfe\xff\xff'
-    head -c 65533 /dev/zero
-  done
-  tail -c +3 -- "$TEST_FIXTURE_DIR/wallpaper.jpg"
-} >"$oversized"
+# Pad a decodable JPEG with maximum-length comment segments.
+python3 - "$TEST_FIXTURE_DIR/wallpaper.jpg" >"$oversized" <<'PYTHON'
+import sys
+
+image = open(sys.argv[1], "rb").read()
+out = sys.stdout.buffer
+out.write(image[:2])
+comment = b"\xff\xfe\xff\xff" + bytes(65533)
+for _ in range(820):
+    out.write(comment)
+out.write(image[2:])
+PYTHON
 djpeg -strict -outfile /dev/null "$oversized"
 (( $(stat -c %s -- "$oversized") > 52428800 ))
 cp -- "$TEST_FIXTURE_DIR/wallpaper.jpg" "$foreign"
@@ -142,11 +137,10 @@ jq -c --arg foreign "$foreign" --arg linked "$linked" --arg relative "$relative"
   '[.[0], {path: $foreign}, {path: $linked}, {path: $relative}, {path: $long}, {path: $oversized}]' \
   "$state_dir/recent.json" >"$TEST_TMP/untrusted-state/recent.json"
 mv -- "$TEST_TMP/untrusted-state/recent.json" "$state_dir/recent.json"
-(cd -- "$outside" && previous_rejects 'wallpapers it cannot trust')
+(cd -- "$outside" && expect_nothing_to_restore 'wallpapers it cannot trust')
 
 for linked_dir in state cache; do
   use_case "linked-$linked_dir-dir"
-  fetch >/dev/null
   fetch >/dev/null
   if [[ $linked_dir == state ]]; then
     plugin_dir="$XDG_STATE_HOME/omarchy/fresh-wallpaper"

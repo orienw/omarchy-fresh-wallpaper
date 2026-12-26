@@ -33,7 +33,8 @@ ordered_fetch() {
 # The shell treats this exit as nothing to restore rather than a failure.
 expect_nothing_to_restore() {
   local status=0
-  fetch --previous >/dev/null 2>&1 || status=$?
+  timeout 20 "$PROJECT_DIR/scripts/fetch-wallpaper" --previous --background "$XDG_STATE_HOME/background" \
+    >/dev/null 2>&1 || status=$?
   if [[ $status -ne 66 ]]; then
     printf '%s: Previous exited %s, expected 66\n' "$1" "$status" >&2
     exit 1
