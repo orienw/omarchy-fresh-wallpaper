@@ -53,17 +53,8 @@ ShellRoot {
         return
       }
       stop()
-      settleTimer.start()
-    }
-  }
-
-  Timer {
-    id: settleTimer
-    interval: 1300
-    repeat: false
-    onTriggered: {
-      var service = serviceLoader.item
-      if (service.running) {
+      service.checkSchedule()
+      if (service.running || service.pendingStartupTrigger !== "" || service.lastTrigger !== "startup") {
         root.fail("startup launched a second refresh")
         return
       }

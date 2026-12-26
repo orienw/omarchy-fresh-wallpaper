@@ -49,9 +49,12 @@ ShellRoot {
 
   Timer {
     id: checkTimer
-    interval: 250
+    interval: 25
+    repeat: true
     onTriggered: {
       var service = serviceLoader.item
+      if (!service.initialized) return
+      stop()
 
       // No bar widget has loaded, so nothing corrects the config Omarchy hands over.
       service.setMarket("en-GB")

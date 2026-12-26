@@ -5,189 +5,65 @@ set -euo pipefail
 TEST_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 PROJECT_DIR=$(cd "$TEST_DIR/.." && pwd)
 OMARCHY_ROOT=${OMARCHY_PATH:-/usr/share/omarchy}
-TEST_RUNTIME=$(mktemp -d /tmp/fresh-wallpaper-runtime.XXXXXX)
-TEST_STATE=$(mktemp -d /tmp/fresh-wallpaper-state.XXXXXX)
-TEST_CACHE=$(mktemp -d /tmp/fresh-wallpaper-cache.XXXXXX)
-FIRST_RUN_STATE=$(mktemp -d /tmp/fresh-wallpaper-first-run-state.XXXXXX)
-DUE_STARTUP_STATE=$(mktemp -d /tmp/fresh-wallpaper-due-startup-state.XXXXXX)
-DUE_STARTUP_LOG=$(mktemp /tmp/fresh-wallpaper-due-startup-log.XXXXXX)
-FREQUENCY_STATE=$(mktemp -d /tmp/fresh-wallpaper-frequency.XXXXXX)
-SETTINGS_STATE=$(mktemp -d /tmp/fresh-wallpaper-settings.XXXXXX)
-OFFLINE_STATE=$(mktemp -d /tmp/fresh-wallpaper-offline-state.XXXXXX)
-RECOVERY_STATE=$(mktemp -d /tmp/fresh-wallpaper-recovery.XXXXXX)
-BOUNDS_STATE=$(mktemp -d /tmp/fresh-wallpaper-bounds.XXXXXX)
-trap 'rm -rf -- "$TEST_RUNTIME" "$TEST_STATE" "$TEST_CACHE" "$FIRST_RUN_STATE" \
-  "$DUE_STARTUP_STATE" "$FREQUENCY_STATE" "$SETTINGS_STATE" "$OFFLINE_STATE" "$RECOVERY_STATE" "$BOUNDS_STATE"; rm -f -- "$DUE_STARTUP_LOG"' EXIT
 
-# The service only trusts wallpapers in the helper's cache.
-export XDG_CACHE_HOME="$TEST_CACHE"
-CACHE_DIR="$TEST_CACHE/omarchy/fresh-wallpaper"
-mkdir -p "$CACHE_DIR"
+cases=(status-backoff status-hang schedule startup hang status-noisy status-error status-read-error
+  status-invalid status-empty status-missing noisy frequency settings first-run offline
+  missing replaced missing-cache companion symlink oversized fifo linked-dir foreign long-name
+  longest-status status-manual status-scheduled)
+
+if (( $# == 0 )); then
+  printf '%s\n' "${cases[@]}" | xargs -n 1 -P 4 "$TEST_DIR/test-service"
+  printf 'service tests passed\n'
+  exit 0
+fi
+if (( $# != 1 )) || ! printf '%s\n' "${cases[@]}" | grep -Fxq -- "$1"; then
+  printf 'Usage: %s [%s]\n' "$0" "${cases[*]}" >&2
+  exit 1
+fi
+
+scenario=$1
+TEST_ROOT=$(mktemp -d /tmp/fresh-wallpaper-service.XXXXXX)
+trap 'rm -rf -- "$TEST_ROOT"' EXIT
+trap 'printf "%s:%s (%s) failed: %s\n" "$0" "$LINENO" "$scenario" "$BASH_COMMAND" >&2' ERR
+export XDG_RUNTIME_DIR="$TEST_ROOT/runtime" XDG_STATE_HOME="$TEST_ROOT/state" XDG_CACHE_HOME="$TEST_ROOT/cache"
+export WAYLAND_DISPLAY= QT_QPA_PLATFORM=offscreen PATH="$TEST_ROOT/bin:$TEST_DIR/mocks:$PATH"
+export FRESH_WALLPAPER_TEST_BACKGROUND="$TEST_ROOT/background"
+export FRESH_WALLPAPER_TEST_REAL_HELPER="$PROJECT_DIR/scripts/fetch-wallpaper"
+export FRESH_WALLPAPER_TEST_FETCH_LOG="$TEST_ROOT/fetch.log"
+CACHE_DIR="$XDG_CACHE_HOME/omarchy/fresh-wallpaper"
+STATE_DIR="$XDG_STATE_HOME/omarchy/fresh-wallpaper"
+TEST_PLUGIN_DIR="$TEST_ROOT/plugin #?%"
+mkdir -m 700 -p "$CACHE_DIR" "$XDG_RUNTIME_DIR" "$TEST_PLUGIN_DIR/scripts" "$TEST_ROOT/bin"
 export FRESH_WALLPAPER_TEST_IMAGE="$CACHE_DIR/bing-20260801-Test_EN-US0000000000-UHD.jpg"
 cp -- "$TEST_DIR/fixtures/wallpaper.jpg" "$FRESH_WALLPAPER_TEST_IMAGE"
-export FRESH_WALLPAPER_TEST_BACKGROUND="$TEST_CACHE/current-background"
-export FRESH_WALLPAPER_TEST_REAL_HELPER="$PROJECT_DIR/scripts/fetch-wallpaper"
-
-chmod 700 "$TEST_RUNTIME"
-TEST_PLUGIN_DIR="$TEST_RUNTIME/plugin #?%"
-mkdir -p "$TEST_PLUGIN_DIR/scripts"
 cp -- "$PROJECT_DIR/Service.qml" "$TEST_PLUGIN_DIR/Service.qml"
 cp -- "$TEST_DIR/fixtures/plugin/scripts/fetch-wallpaper" "$TEST_PLUGIN_DIR/scripts/fetch-wallpaper"
 export FRESH_WALLPAPER_TEST_SERVICE_URL
 FRESH_WALLPAPER_TEST_SERVICE_URL=$(jq -rn --arg path "$TEST_PLUGIN_DIR/Service.qml" \
   '"file://" + ($path | split("/") | map(@uri) | join("/"))')
-STATE_DIR="$TEST_STATE/omarchy/fresh-wallpaper"
-mkdir -p "$STATE_DIR"
 
-shell_apis=("")
-if [[ -f $OMARCHY_ROOT/shell/services/PluginShellApi.qml ]]; then
-  shell_apis+=("file://$OMARCHY_ROOT/shell/services/PluginShellApi.qml")
-fi
-for shell_api in "${shell_apis[@]}"; do
-  : >"$TEST_STATE/previous.log"
-  STATE_TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-  jq -cn --arg path "$FRESH_WALLPAPER_TEST_IMAGE" --arg changedAt "$STATE_TIMESTAMP" \
-    '{path: $path, changedAt: $changedAt}' > "$STATE_DIR/current.json"
-  output=$(
-    WAYLAND_DISPLAY= \
-    XDG_RUNTIME_DIR="$TEST_RUNTIME" \
-    XDG_STATE_HOME="$TEST_STATE" \
-    PATH="$TEST_DIR/mocks:$PATH" \
-    FRESH_WALLPAPER_TEST_SHELL_API="$shell_api" \
-    FRESH_WALLPAPER_TEST_FETCH_LOG="$TEST_STATE/previous.log" \
-    QT_QPA_PLATFORM=offscreen \
-      quickshell --no-color -p "$TEST_DIR/test-service.qml" 2>&1
-  )
+# Never send test failures to the desktop.
+cat >"$TEST_ROOT/bin/omarchy-notification-send" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$XDG_STATE_HOME/notifications"
+SH
+chmod +x "$TEST_ROOT/bin/omarchy-notification-send"
 
-  if ! grep -q "service schedule tests passed" <<<"$output"; then
-    printf '%s\n' "$output" >&2
+STATE_TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+write_state() {
+  mkdir -p "$STATE_DIR"
+  jq -cn --arg path "$1" --arg changedAt "${2:-$STATE_TIMESTAMP}" \
+    '{path: $path, changedAt: $changedAt}' >"$STATE_DIR/current.json"
+}
+
+run_service() {
+  if ! output=$(timeout 15 quickshell --no-color -p "$TEST_DIR/test-$1.qml" 2>&1) \
+      || ! grep -Fq "service $2 passed" <<<"$output" \
+      || grep -Eq 'TEST FAILURE|WARN scene:|ERROR qml:|CRITICAL' <<<"$output"; then
+    printf '%s failed\n%s\n' "$scenario" "$output" >&2
     exit 1
   fi
-  if [[ $(cat "$TEST_STATE/previous.log") != "--previous --background $FRESH_WALLPAPER_TEST_BACKGROUND" ]]; then
-    printf 'Previous did not pass the current background link to the helper\n' >&2
-    exit 1
-  fi
-done
-
-mkdir -p "$FREQUENCY_STATE/omarchy/fresh-wallpaper"
-jq -cn --arg path "$FRESH_WALLPAPER_TEST_IMAGE" --arg changedAt "$(date -u -d '3 hours ago' +%Y-%m-%dT%H:%M:%SZ)" \
-  '{path: $path, changedAt: $changedAt}' >"$FREQUENCY_STATE/omarchy/fresh-wallpaper/current.json"
-frequency_output=$(
-  WAYLAND_DISPLAY= \
-  XDG_RUNTIME_DIR="$TEST_RUNTIME" \
-  XDG_STATE_HOME="$FREQUENCY_STATE" \
-  FRESH_WALLPAPER_TEST_FETCH_LOG="$FREQUENCY_STATE/fetch.log" \
-  FRESH_WALLPAPER_TEST_DEFER=1 \
-  QT_QPA_PLATFORM=offscreen \
-    quickshell --no-color -p "$TEST_DIR/test-frequency.qml" 2>&1
-)
-if ! grep -q 'service frequency tests passed' <<<"$frequency_output"; then
-  printf '%s\n' "$frequency_output" >&2
-  exit 1
-fi
-if [[ $(wc -l <"$FREQUENCY_STATE/fetch.log") -ne 1 ]]; then
-  printf 'choosing a frequency started an extra fetch\n' >&2
-  exit 1
-fi
-
-mkdir -p "$SETTINGS_STATE/omarchy/fresh-wallpaper"
-cp -- "$STATE_DIR/current.json" "$SETTINGS_STATE/omarchy/fresh-wallpaper/current.json"
-settings_output=$(
-  WAYLAND_DISPLAY= \
-  XDG_RUNTIME_DIR="$TEST_RUNTIME" \
-  XDG_STATE_HOME="$SETTINGS_STATE" \
-  QT_QPA_PLATFORM=offscreen \
-    quickshell --no-color -p "$TEST_DIR/test-settings.qml" 2>&1
-)
-if ! grep -q 'service settings tests passed' <<<"$settings_output"; then
-  printf '%s\n' "$settings_output" >&2
-  exit 1
-fi
-
-first_run_output=$(
-  WAYLAND_DISPLAY= \
-  XDG_RUNTIME_DIR="$TEST_RUNTIME" \
-  XDG_STATE_HOME="$FIRST_RUN_STATE" \
-  QT_QPA_PLATFORM=offscreen \
-    quickshell --no-color -p "$TEST_DIR/test-first-run.qml" 2>&1
-)
-
-if ! grep -q "service first-run test passed" <<<"$first_run_output"; then
-  printf '%s\n' "$first_run_output" >&2
-  exit 1
-fi
-
-mkdir -p "$DUE_STARTUP_STATE/omarchy/fresh-wallpaper"
-jq -cn --arg path "$FRESH_WALLPAPER_TEST_IMAGE" \
-  '{path: $path, changedAt: "2020-01-01T00:00:00Z"}' \
-  >"$DUE_STARTUP_STATE/omarchy/fresh-wallpaper/current.json"
-
-startup_output=$(
-  WAYLAND_DISPLAY= \
-  XDG_RUNTIME_DIR="$TEST_RUNTIME" \
-  XDG_STATE_HOME="$DUE_STARTUP_STATE" \
-  FRESH_WALLPAPER_TEST_FETCH_LOG="$DUE_STARTUP_LOG" \
-  QT_QPA_PLATFORM=offscreen \
-    quickshell --no-color -p "$TEST_DIR/test-startup.qml" 2>&1
-)
-
-if ! grep -q "service overdue startup test passed" <<<"$startup_output"; then
-  printf '%s\n' "$startup_output" >&2
-  exit 1
-fi
-if [[ $(wc -l <"$DUE_STARTUP_LOG") -ne 1 ]]; then
-  printf 'overdue startup fetched more than once\n' >&2
-  exit 1
-fi
-
-offline_output=$(
-  WAYLAND_DISPLAY= \
-  XDG_RUNTIME_DIR="$TEST_RUNTIME" \
-  XDG_STATE_HOME="$OFFLINE_STATE" \
-  FRESH_WALLPAPER_TEST_DEFER=1 \
-  QT_QPA_PLATFORM=offscreen \
-    quickshell --no-color -p "$TEST_DIR/test-offline.qml" 2>&1
-)
-
-if ! grep -q "service offline deferral test passed" <<<"$offline_output"; then
-  printf '%s\n' "$offline_output" >&2
-  exit 1
-fi
-
-for recovery_case in missing replaced missing-cache companion; do
-  recovery_dir="$RECOVERY_STATE/$recovery_case"
-  recovery_cache="$TEST_CACHE"
-  [[ $recovery_case != missing-cache && $recovery_case != companion ]] || recovery_cache="$recovery_dir/cache"
-  mkdir -p "$recovery_dir/omarchy/fresh-wallpaper"
-  saved_path="$recovery_cache/omarchy/fresh-wallpaper/bing-20200101-Deleted_EN-US0000000000-UHD.jpg"
-  jq -cn --arg path "$saved_path" --arg changedAt "$STATE_TIMESTAMP" \
-    '{path: $path, changedAt: $changedAt}' >"$recovery_dir/omarchy/fresh-wallpaper/current.json"
-  if [[ $recovery_case == missing ]]; then
-    ln -s "$saved_path" "$recovery_dir/background"
-  elif [[ $recovery_case == companion ]]; then
-    # The saved wallpaper is still cached, with a high-DPI companion beside it,
-    # and the desktop has no background. Nothing is missing, so nothing is fetched.
-    mkdir -p "${saved_path%/*}"
-    cp -- "$TEST_DIR/fixtures/wallpaper.jpg" "$saved_path"
-    cp -- "$TEST_DIR/fixtures/wallpaper.jpg" "${saved_path%.jpg}@2x.jpg"
-  else
-    ln -s "$TEST_DIR/fixtures/wallpaper.jpg" "$recovery_dir/background"
-  fi
-  recovery_output=$(
-    WAYLAND_DISPLAY= \
-    XDG_RUNTIME_DIR="$TEST_RUNTIME" \
-    XDG_STATE_HOME="$recovery_dir" \
-    XDG_CACHE_HOME="$recovery_cache" \
-    FRESH_WALLPAPER_TEST_BACKGROUND="$recovery_dir/background" \
-    FRESH_WALLPAPER_TEST_RECOVERY="$recovery_case" \
-    QT_QPA_PLATFORM=offscreen \
-      quickshell --no-color -p "$TEST_DIR/test-recovery.qml" 2>&1
-  )
-  if ! grep -q 'service recovery test passed' <<<"$recovery_output"; then
-    printf '%s\n' "$recovery_output" >&2
-    exit 1
-  fi
-done
+}
 
 # A zombie counts as stopped. CI job containers run `tail -f /dev/null` as PID 1,
 # which never reaps the orphans a timeout kills.
@@ -195,85 +71,120 @@ process_running() {
   [[ -r /proc/$1/status ]] && ! grep -q '^State:[[:space:]]*Z' "/proc/$1/status"
 }
 
-long_image="$CACHE_DIR/bing-20260803-$(printf 'L%.0s' {1..121})-UHD.jpg"
-cp -- "$TEST_DIR/fixtures/wallpaper.jpg" "$long_image"
-for bounds_case in symlink oversized fifo linked-dir foreign long-name longest-status \
-    status-hang status-noisy status-error status-read-error status-invalid status-empty status-missing \
-    status-manual status-scheduled status-backoff hang noisy; do
-  bounds_dir="$BOUNDS_STATE/$bounds_case"
-  bounds_state_dir="$bounds_dir/omarchy/fresh-wallpaper"
-  hang_pid=""
-  noise=0
-  status_mode=""
-  status_log=""
-  defer=0
-  bounds_cache=$TEST_CACHE
-  bounds_background=$FRESH_WALLPAPER_TEST_BACKGROUND
-  mkdir -p "$bounds_state_dir"
-  jq -cn --arg path "$FRESH_WALLPAPER_TEST_IMAGE" --arg changedAt "$STATE_TIMESTAMP" \
-    '{path: $path, changedAt: $changedAt}' >"$bounds_dir/trusted.json"
-  case $bounds_case in
-    symlink) ln -s -- "$bounds_dir/trusted.json" "$bounds_state_dir/current.json" ;;
-    oversized)
-      { cat -- "$bounds_dir/trusted.json"; head -c 270000 /dev/zero | tr '\0' '\n'; } \
-        >"$bounds_state_dir/current.json"
-      ;;
-    fifo)
-      # A second reader keeps the state buffered after the writer closes.
-      mkfifo -- "$bounds_state_dir/current.json"
-      exec 7<>"$bounds_state_dir/current.json" 8<"$bounds_state_dir/current.json"
-      cat -- "$bounds_dir/trusted.json" >&7
-      exec 7>&-
-      ;;
-    linked-dir)
-      mv -- "$bounds_state_dir" "$bounds_dir/real"
-      ln -s -- "$bounds_dir/real" "$bounds_state_dir"
-      cp -- "$bounds_dir/trusted.json" "$bounds_dir/real/current.json"
-      ;;
-    foreign | long-name)
-      case $bounds_case in
-        foreign) untrusted_path="$TEST_DIR/fixtures/wallpaper.jpg" ;;
-        long-name) untrusted_path=$long_image ;;
-      esac
-      jq -cn --arg path "$untrusted_path" --arg changedAt "$STATE_TIMESTAMP" \
-        '{path: $path, changedAt: $changedAt}' >"$bounds_state_dir/current.json"
-      ;;
-    longest-status)
-      # State at its limit, and the path the status adds to it as long as it can
-      # be, in control characters that JSON escapes to six bytes each.
-      segment=$(printf '\001%.0s' {1..200})
-      bounds_cache=$bounds_dir
-      while (( ${#bounds_cache} + 280 < 4095 )); do bounds_cache+="/$segment"; done
-      longest_wallpaper="$bounds_cache/omarchy/fresh-wallpaper/bing-20260801-Test_EN-US0000000000-UHD.jpg"
-      mkdir -p -- "${longest_wallpaper%/*}"
-      cp -- "$TEST_DIR/fixtures/wallpaper.jpg" "$longest_wallpaper"
-      bounds_background="$bounds_dir/background"
-      ln -s -- "$TEST_DIR/fixtures/wallpaper.jpg" "$bounds_background"
-      longest_state=$(jq -cn --arg path "$longest_wallpaper" --arg changedAt "$STATE_TIMESTAMP" \
-        '{path: $path, changedAt: $changedAt, title: ""}')
-      {
-        printf '%s"' "${longest_state%\"\"\}}"
-        head -c "$((262144 - ${#longest_state} - 1))" /dev/zero | tr '\0' x
-        printf '"}\n'
-      } >"$bounds_state_dir/current.json"
-      # Reaches past what the state alone needs, so the test covers the path.
-      longest_size=$(XDG_STATE_HOME="$bounds_dir" XDG_CACHE_HOME="$bounds_cache" \
-        bash "$PROJECT_DIR/scripts/fetch-wallpaper" --status --background "$bounds_background" | wc -c)
-      if (( longest_size < 280000 )); then
-        printf 'the longest status only reached %s bytes\n' "$longest_size" >&2
-        exit 1
-      fi
-      ;;
-    status-*)
-      cp -- "$bounds_dir/trusted.json" "$bounds_state_dir/current.json"
-      status_mode=${bounds_case#status-}
-      status_log="$bounds_dir/status.log"
-      if [[ $bounds_case == status-read-error ]]; then
-        # Even root must see a real read failure on an otherwise valid state file.
-        export TEST_REAL_DD
-        TEST_REAL_DD=$(command -v dd)
-        mkdir "$bounds_dir/bin"
-        cat >"$bounds_dir/bin/dd" <<'SH'
+case $scenario in
+  schedule)
+    shell_apis=("")
+    if [[ -f $OMARCHY_ROOT/shell/services/PluginShellApi.qml ]]; then
+      shell_apis+=("file://$OMARCHY_ROOT/shell/services/PluginShellApi.qml")
+    fi
+    for shell_api in "${shell_apis[@]}"; do
+      : >"$FRESH_WALLPAPER_TEST_FETCH_LOG"
+      write_state "$FRESH_WALLPAPER_TEST_IMAGE"
+      FRESH_WALLPAPER_TEST_SHELL_API=$shell_api run_service service 'schedule tests'
+      [[ $(cat "$FRESH_WALLPAPER_TEST_FETCH_LOG") == "--previous --background $FRESH_WALLPAPER_TEST_BACKGROUND" ]]
+    done
+    ;;
+  frequency)
+    write_state "$FRESH_WALLPAPER_TEST_IMAGE" "$(date -u -d '3 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
+    FRESH_WALLPAPER_TEST_DEFER=1 run_service frequency 'frequency tests'
+    [[ $(wc -l <"$FRESH_WALLPAPER_TEST_FETCH_LOG") -eq 1 ]]
+    ;;
+  settings)
+    write_state "$FRESH_WALLPAPER_TEST_IMAGE"
+    run_service settings 'settings tests'
+    ;;
+  first-run)
+    run_service first-run 'first-run test'
+    ;;
+  startup)
+    write_state "$FRESH_WALLPAPER_TEST_IMAGE" 2020-01-01T00:00:00Z
+    run_service startup 'overdue startup test'
+    [[ $(wc -l <"$FRESH_WALLPAPER_TEST_FETCH_LOG") -eq 1 ]]
+    ;;
+  offline)
+    FRESH_WALLPAPER_TEST_DEFER=1 run_service offline 'offline deferral test'
+    ;;
+  missing | replaced | missing-cache | companion)
+    if [[ $scenario == missing-cache || $scenario == companion ]]; then
+      export XDG_CACHE_HOME="$TEST_ROOT/recovery-cache"
+    fi
+    saved_path="$XDG_CACHE_HOME/omarchy/fresh-wallpaper/bing-20200101-Deleted_EN-US0000000000-UHD.jpg"
+    write_state "$saved_path"
+    case $scenario in
+      missing) ln -s "$saved_path" "$FRESH_WALLPAPER_TEST_BACKGROUND" ;;
+      companion)
+        mkdir -p "${saved_path%/*}"
+        cp -- "$TEST_DIR/fixtures/wallpaper.jpg" "$saved_path"
+        cp -- "$TEST_DIR/fixtures/wallpaper.jpg" "${saved_path%.jpg}@2x.jpg"
+        ;;
+      *) ln -s "$TEST_DIR/fixtures/wallpaper.jpg" "$FRESH_WALLPAPER_TEST_BACKGROUND" ;;
+    esac
+    FRESH_WALLPAPER_TEST_RECOVERY=$scenario run_service recovery 'recovery test'
+    ;;
+  *)
+    export FRESH_WALLPAPER_TEST_BOUNDS=$scenario
+    export FRESH_WALLPAPER_TEST_STATUS_LOG="$TEST_ROOT/status.log"
+    write_state "$FRESH_WALLPAPER_TEST_IMAGE"
+    mv "$STATE_DIR/current.json" "$TEST_ROOT/trusted.json"
+    case $scenario in
+      symlink) ln -s -- "$TEST_ROOT/trusted.json" "$STATE_DIR/current.json" ;;
+      oversized)
+        { cat -- "$TEST_ROOT/trusted.json"; head -c 270000 /dev/zero | tr '\0' '\n'; } \
+          >"$STATE_DIR/current.json"
+        ;;
+      fifo)
+        # A second reader keeps the state buffered after the writer closes.
+        mkfifo -- "$STATE_DIR/current.json"
+        exec 7<>"$STATE_DIR/current.json" 8<"$STATE_DIR/current.json"
+        cat -- "$TEST_ROOT/trusted.json" >&7
+        exec 7>&-
+        ;;
+      linked-dir)
+        mv -- "$STATE_DIR" "$TEST_ROOT/real"
+        ln -s -- "$TEST_ROOT/real" "$STATE_DIR"
+        cp -- "$TEST_ROOT/trusted.json" "$TEST_ROOT/real/current.json"
+        ;;
+      foreign | long-name)
+        case $scenario in
+          foreign) untrusted_path="$TEST_DIR/fixtures/wallpaper.jpg" ;;
+          long-name)
+            untrusted_path="$CACHE_DIR/bing-20260803-$(printf 'L%.0s' {1..121})-UHD.jpg"
+            cp -- "$TEST_DIR/fixtures/wallpaper.jpg" "$untrusted_path"
+            ;;
+        esac
+        write_state "$untrusted_path"
+        ;;
+      longest-status)
+        # State at its limit, and the path the status adds to it as long as it can
+        # be, in control characters that JSON escapes to six bytes each.
+        segment=$(printf '\001%.0s' {1..200})
+        while (( ${#XDG_CACHE_HOME} + 280 < 4095 )); do XDG_CACHE_HOME+="/$segment"; done
+        longest_wallpaper="$XDG_CACHE_HOME/omarchy/fresh-wallpaper/bing-20260801-Test_EN-US0000000000-UHD.jpg"
+        mkdir -p -- "${longest_wallpaper%/*}"
+        cp -- "$TEST_DIR/fixtures/wallpaper.jpg" "$longest_wallpaper"
+        ln -s -- "$TEST_DIR/fixtures/wallpaper.jpg" "$FRESH_WALLPAPER_TEST_BACKGROUND"
+        longest_state=$(jq -cn --arg path "$longest_wallpaper" --arg changedAt "$STATE_TIMESTAMP" \
+          '{path: $path, changedAt: $changedAt, title: ""}')
+        {
+          printf '%s"' "${longest_state%\"\"\}}"
+          head -c "$((262144 - ${#longest_state} - 1))" /dev/zero | tr '\0' x
+          printf '"}\n'
+        } >"$STATE_DIR/current.json"
+        # Reaches past what the state alone needs, so the test covers the path.
+        longest_size=$(bash "$PROJECT_DIR/scripts/fetch-wallpaper" --status --background "$FRESH_WALLPAPER_TEST_BACKGROUND" | wc -c)
+        if (( longest_size < 280000 )); then
+          printf 'the longest status only reached %s bytes\n' "$longest_size" >&2
+          exit 1
+        fi
+        ;;
+      status-*)
+        cp -- "$TEST_ROOT/trusted.json" "$STATE_DIR/current.json"
+        export FRESH_WALLPAPER_TEST_STATUS=${scenario#status-}
+        if [[ $scenario == status-read-error ]]; then
+          # Even root must see a real read failure on an otherwise valid state file.
+          export TEST_REAL_DD
+          TEST_REAL_DD=$(command -v dd)
+          cat >"$TEST_ROOT/bin/dd" <<'SH'
 #!/usr/bin/env bash
 if [[ $1 == */current.json && ! -e $FRESH_WALLPAPER_TEST_STATUS_LOG ]]; then
   : >"$FRESH_WALLPAPER_TEST_STATUS_LOG"
@@ -281,51 +192,40 @@ if [[ $1 == */current.json && ! -e $FRESH_WALLPAPER_TEST_STATUS_LOG ]]; then
 fi
 exec "$TEST_REAL_DD" "$@"
 SH
-        chmod +x "$bounds_dir/bin/dd"
-        bounds_background="$TEST_DIR/fixtures/wallpaper.jpg"
-      elif [[ $bounds_case == status-empty || $bounds_case == status-manual || $bounds_case == status-scheduled ]]; then
-        rm -- "$bounds_state_dir/current.json"
-        status_mode=error
-        [[ $bounds_case == status-empty ]] || defer=1
-      elif [[ $bounds_case == status-missing ]]; then
-        jq --arg path "$CACHE_DIR/bing-20260801-Missing-UHD.jpg" '.path = $path' \
-          "$bounds_dir/trusted.json" >"$bounds_state_dir/current.json"
-        status_mode=error
+          chmod +x "$TEST_ROOT/bin/dd"
+          FRESH_WALLPAPER_TEST_BACKGROUND="$TEST_DIR/fixtures/wallpaper.jpg"
+        elif [[ $scenario == status-empty || $scenario == status-manual || $scenario == status-scheduled ]]; then
+          rm -- "$STATE_DIR/current.json"
+          export FRESH_WALLPAPER_TEST_STATUS=error
+          [[ $scenario == status-empty ]] || export FRESH_WALLPAPER_TEST_DEFER=1
+        elif [[ $scenario == status-missing ]]; then
+          jq --arg path "$CACHE_DIR/bing-20260801-Missing-UHD.jpg" '.path = $path' \
+            "$TEST_ROOT/trusted.json" >"$STATE_DIR/current.json"
+          export FRESH_WALLPAPER_TEST_STATUS=error
+        fi
+        ;;
+      hang) export FRESH_WALLPAPER_TEST_HANG="$TEST_ROOT/sleep.pid" ;;
+      noisy) export FRESH_WALLPAPER_TEST_NOISE=1 ;;
+    esac
+    run_service bounds 'bounds test'
+    if [[ $scenario == status-backoff ]]; then
+      [[ $(cat "$FRESH_WALLPAPER_TEST_STATUS_LOG") -eq 3 ]]
+      [[ $(grep -c 'could not read the wallpaper status' <<<"$output") -eq 1 ]]
+    fi
+    if [[ $scenario == status-manual ]]; then
+      [[ $(wc -l <"$XDG_STATE_HOME/notifications") -eq 1 ]]
+    else
+      [[ ! -s $XDG_STATE_HOME/notifications ]]
+    fi
+    if [[ $scenario == status-hang ]]; then
+      FRESH_WALLPAPER_TEST_HANG=$FRESH_WALLPAPER_TEST_STATUS_LOG
+    fi
+    if [[ -n ${FRESH_WALLPAPER_TEST_HANG:-} ]]; then
+      pid=$(cat -- "$FRESH_WALLPAPER_TEST_HANG")
+      if [[ ! $pid =~ ^[1-9][0-9]*$ ]] || process_running "$pid"; then
+        printf '%s did not start and stop its child process\n' "$scenario" >&2
+        exit 1
       fi
-      ;;
-    hang) hang_pid="$bounds_dir/sleep.pid" ;;
-    noisy) noise=1 ;;
-  esac
-  bounds_output=$(
-    PATH="$bounds_dir/bin:$PATH" \
-    WAYLAND_DISPLAY= \
-    XDG_RUNTIME_DIR="$TEST_RUNTIME" \
-    XDG_STATE_HOME="$bounds_dir" \
-    XDG_CACHE_HOME="$bounds_cache" \
-    FRESH_WALLPAPER_TEST_BACKGROUND="$bounds_background" \
-    FRESH_WALLPAPER_TEST_BOUNDS="$bounds_case" \
-    FRESH_WALLPAPER_TEST_HANG="$hang_pid" \
-    FRESH_WALLPAPER_TEST_NOISE="$noise" \
-    FRESH_WALLPAPER_TEST_STATUS="$status_mode" \
-    FRESH_WALLPAPER_TEST_STATUS_LOG="$status_log" \
-    FRESH_WALLPAPER_TEST_DEFER="$defer" \
-    QT_QPA_PLATFORM=offscreen \
-      quickshell --no-color -p "$TEST_DIR/test-bounds.qml" 2>&1
-  )
-  [[ $bounds_case != fifo ]] || exec 8<&-
-  if ! grep -q 'service bounds test passed' <<<"$bounds_output"; then
-    printf '%s\n' "$bounds_output" >&2
-    exit 1
-  fi
-  if [[ $bounds_case == status-backoff ]]; then
-    [[ $(cat "$status_log") -eq 3 ]]
-    [[ $(grep -c 'could not read the wallpaper status' <<<"$bounds_output") -eq 1 ]]
-  fi
-  [[ $status_mode != hang ]] || hang_pid=$status_log
-  if [[ -n $hang_pid ]] && process_running "$(cat -- "$hang_pid")"; then
-    printf 'the timed-out helper left a process running\n' >&2
-    exit 1
-  fi
-done
-
-printf 'service schedule, frequency, settings, first-run, startup, offline, recovery, and bounds tests passed\n'
+    fi
+    ;;
+esac

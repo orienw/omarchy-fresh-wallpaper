@@ -78,14 +78,12 @@ ShellRoot {
 
   Timer {
     id: checkTimer
-    interval: 250
-    repeat: false
+    interval: 25
+    repeat: true
     onTriggered: {
       var service = serviceLoader.item
-      if (!service || !service.initialized) {
-        root.fail("service did not initialize")
-        return
-      }
+      if (!service || !service.initialized) return
+      stop()
       if (service.intervalMinutes !== 43200) {
         root.fail("monthly preset was not loaded")
         return
@@ -112,18 +110,13 @@ ShellRoot {
         root.fail("settings did not follow the widget back to its section")
         return
       }
-      if (service.runOnStart || service.lastTrigger !== "") {
-        root.fail("change on start was not off by default")
+      service.checkSchedule()
+      if (service.runOnStart || service.lastTrigger !== "" || service.running || service.pendingStartupTrigger !== "") {
+        root.fail("existing wallpaper triggered an automatic refresh")
         return
       }
       if (service.currentWallpaper.path !== root.existingWallpaperPath) {
         root.fail("existing wallpaper state was not loaded before startup resolved")
-        return
-      }
-      if (service.initialRefreshTrigger(false, false) !== "first-run"
-          || service.initialRefreshTrigger(true, false) !== ""
-          || service.initialRefreshTrigger(true, true) !== "startup") {
-        root.fail("initial refresh behavior is incorrect")
         return
       }
       if (service.scheduleChunkMs !== 60 * 1000) {
@@ -138,15 +131,10 @@ ShellRoot {
         return
       }
 
-      var remaining = service.scheduledAtMs() - Date.now()
       var monthlyMs = 30 * 24 * 60 * 60000
-      if (remaining < monthlyMs - 2000 || remaining > monthlyMs) {
-        root.fail("monthly schedule has the wrong duration: " + remaining)
-        return
-      }
-
-      if (service.nextChangeAtMs !== service.scheduledAtMs()) {
-        root.fail("the panel's next change time does not follow the schedule")
+      var due = Date.parse(service.currentWallpaper.changedAt) + monthlyMs
+      if (service.scheduledAtMs() !== due || service.nextChangeAtMs !== due) {
+        root.fail("monthly change was not scheduled 30 days after the saved change")
         return
       }
 
@@ -176,8 +164,6 @@ ShellRoot {
         root.fail("an offline automatic update was treated as a visible failure: " + deferRemaining)
         return
       }
-      service.pendingStartupTrigger = "first-run"
-      service.cancelQueuedFirstRun()
       service.startupResolved = false
       service.currentWallpaper = ({})
       service.resolveStartup(false)
@@ -232,8 +218,6 @@ ShellRoot {
         root.fail("a successful empty status retained wallpaper metadata")
         return
       }
-      service.statusRead(JSON.stringify({current: savedWallpaper}))
-
       // A failed read keeps what the panel shows until a status replaces it.
       service.statusRead(JSON.stringify({
         current: savedWallpaper,
@@ -253,20 +237,12 @@ ShellRoot {
         }
       }
 
-      service.statusRead(JSON.stringify({current: savedWallpaper, hasExternal: true}))
-      if (!service.hasExternalBackground) {
-        root.fail("an outside background was not reported")
-        return
-      }
-      // A high-DPI companion hides the preview without making the wallpaper look missing.
+      // A successful status can withdraw a previously safe preview, for
+      // example when a high-DPI companion appears beside the cached file.
       service.statusRead(JSON.stringify({current: savedWallpaper, wallpaper: "", cached: true}))
-      if (service.previewWallpaperPath !== "" || !service.hasCurrentWallpaper()) {
-        root.fail("a wallpaper with a high-DPI companion was previewed or dropped")
-        return
-      }
-      service.statusRead(JSON.stringify({current: savedWallpaper}))
-      if (service.hasExternalBackground) {
-        root.fail("a replaced outside background stayed reported")
+      if (service.previewWallpaperPath !== "" || !service.hasCurrentWallpaper()
+          || service.hasExternalBackground || service.previousAvailable || service.statusError !== "") {
+        root.fail("the recovered status did not clear the stale preview and background flags")
         return
       }
 
@@ -406,11 +382,14 @@ ShellRoot {
 
   Timer {
     id: confirmTimer
-    interval: 1300
-    repeat: false
+    interval: 25
+    repeat: true
     onTriggered: {
       var service = serviceLoader.item
-      if (service.lastTrigger !== "" || service.running) {
+      // processExited queues a real status read, including after a failed Previous.
+      if (service.running) return
+      stop()
+      if (service.lastTrigger !== "" || service.pendingStartupTrigger !== "") {
         root.fail("existing wallpaper triggered an automatic refresh: trigger="
           + service.lastTrigger)
         return

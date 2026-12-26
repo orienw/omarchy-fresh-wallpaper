@@ -207,6 +207,8 @@ tests/test-temp-files
 tests/test-jpeg-limits
 ```
 
+To run a single service scenario, use its name, for example `tests/test-service frequency` or `tests/test-service settings`.
+
 From an active, unlocked Omarchy Wayland session, smoke-test the real panel and bar widget types. The panel stays closed and no settings are changed:
 
 ```sh
