@@ -56,19 +56,25 @@ for count in 2 1; do
 done
 
 # Unusable background links keep the existing one-step-back behavior.
+use_case previous-background
+older=$(fetch | jq -r '.path')
+fetch >/dev/null
+state_dir="$XDG_STATE_HOME/omarchy/fresh-wallpaper"
+cp -a "$state_dir" "$TEST_TMP/before-previous"
 for kind in missing broken empty directory fifo; do
-  use_case "previous-background-$kind"
-  older=$(fetch | jq -r '.path')
-  fetch >/dev/null
-  target="$XDG_STATE_HOME/target"
+  cp "$TEST_TMP/before-previous/"*.json "$state_dir/"
+  target="$XDG_STATE_HOME/$kind"
   case $kind in
-    missing) ;;
-    broken) ln -s -- "$target" "$XDG_STATE_HOME/background" ;;
-    empty) touch "$target"; ln -s -- "$target" "$XDG_STATE_HOME/background" ;;
-    directory) mkdir "$target"; ln -s -- "$target" "$XDG_STATE_HOME/background" ;;
-    fifo) mkfifo "$target"; ln -s -- "$target" "$XDG_STATE_HOME/background" ;;
+    empty) touch "$target" ;;
+    directory) mkdir "$target" ;;
+    fifo) mkfifo "$target" ;;
   esac
-  [[ $(fetch --previous | jq -r '.path') == "$older" ]]
+  [[ $kind == missing ]] || ln -sfn -- "$target" "$XDG_STATE_HOME/background"
+  restored=$(fetch --previous | jq -r '.path')
+  if [[ $restored != "$older" ]]; then
+    printf 'Previous skipped the older wallpaper with a %s background\n' "$kind" >&2
+    exit 1
+  fi
 done
 
 use_case previous-external-corrupt
@@ -161,36 +167,36 @@ exec $(command -v mv) "\$@"
 MV
 chmod +x "$TEST_TMP/interrupted-save/bin/mv"
 interrupted() {
-  rm -f -- "$TEST_TMP/interrupted-save/mv-count"
-  ! TEST_MV_COUNT="$TEST_TMP/interrupted-save/mv-count" \
-    PATH="$TEST_TMP/interrupted-save/bin:$PATH" ordered_fetch "$@" >/dev/null 2>&1
+  local count="$TEST_TMP/interrupted-save/mv-count"
+  : >"$TEST_APPLY_LOG"
+  echo 0 >"$count"
+  if TEST_MV_COUNT="$count" PATH="$TEST_TMP/interrupted-save/bin:$PATH" ordered_fetch "$@" >/dev/null 2>&1; then
+    printf 'the interrupted save unexpectedly succeeded\n' >&2
+    exit 1
+  fi
+  [[ $(cat "$count") == 2 && $(wc -l <"$TEST_APPLY_LOG") -eq 1 ]]
 }
 
 picks=()
 for pick in 1 2 3; do
   picks+=("$(ordered_fetch | jq -r '.path')")
 done
+state_dir="$XDG_STATE_HOME/omarchy/fresh-wallpaper"
+cp -a "$state_dir" "$TEST_TMP/before-interruption"
 interrupted --previous
 if [[ $(fetch --previous | jq -r '.path') != "${picks[0]}" ]]; then
   printf 'Previous lost its place after an interrupted Previous\n' >&2
   exit 1
 fi
 
-rm -rf -- "$XDG_STATE_HOME"
-picks=()
-for pick in 1 2 3; do
-  picks+=("$(ordered_fetch | jq -r '.path')")
-done
+cp "$TEST_TMP/before-interruption/"*.json "$state_dir/"
 interrupted
 if [[ $(fetch --previous | jq -r '.path') != "${picks[2]}" ]]; then
   printf 'Previous lost its place after an interrupted change\n' >&2
   exit 1
 fi
 
-rm -rf -- "$XDG_STATE_HOME"
-for pick in 1 2 3; do
-  ordered_fetch >/dev/null
-done
+cp "$TEST_TMP/before-interruption/"*.json "$state_dir/"
 interrupted
 displayed=$(tail -n 1 "$TEST_APPLY_LOG")
 if [[ $(ordered_fetch | jq -r '.path') == "$displayed" ]]; then
