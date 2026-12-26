@@ -23,6 +23,7 @@ ShellRoot {
     property int refreshCalls: 0
     property int previousCalls: 0
     property bool rejectWrites: false
+    property string lastAttempt: ""
 
     function refreshStatus() {}
     function startRefresh(trigger) { refreshCalls++; running = true }
@@ -33,11 +34,13 @@ ShellRoot {
       return value
     }
     function setIntervalMinutes(value) {
+      lastAttempt = value
       if (rejectWrites) return "error: setting could not be saved"
       intervalMinutes = Number(value)
       return String(value)
     }
     function setMarket(value) {
+      lastAttempt = value
       if (rejectWrites) return "error: setting could not be saved"
       market = value
       return value
@@ -140,18 +143,36 @@ ShellRoot {
       root.check(change !== null, "Change now control was not found")
       mouseClick(change, change.width / 2, change.height / 2)
       root.check(service.refreshCalls === 1, "pointer action did not start a refresh")
-      wait(30)
+      wait(0)
       service.running = false
-      wait(30)
+      wait(0)
       keyClick(Qt.Key_Down)
       root.check(panel.cursorIndex === panel.sourceCursorIndex, "Down did not select Source")
       keyClick(Qt.Key_Return)
-      wait(30)
+      wait(0)
       root.check(service.refreshCalls === 1, "Enter activated the previously clicked button")
       var source = root.find(panel, "label", "Source")
       root.check(source.popupOpen, "Enter did not open the highlighted Source dropdown")
       source.close()
-      wait(30)
+      wait(0)
+    }
+
+    function openDropdown(dropdown) {
+      mouseClick(dropdown, dropdown.width / 2, dropdown.height - Style.spacing.controlHeight / 2)
+      wait(0)
+      root.check(dropdown.popupOpen, dropdown.label + " did not open on click")
+    }
+
+    function confirmDropdown(dropdown) {
+      keyClick(Qt.Key_Return)
+      wait(0) // Let the panel restore focus before the next key.
+      root.check(!dropdown.popupOpen, dropdown.label + " did not close after selection")
+    }
+
+    function choose(dropdown, steps) {
+      openDropdown(dropdown)
+      for (var i = 0; i < Math.abs(steps); i++) keyClick(steps < 0 ? Qt.Key_Up : Qt.Key_Down)
+      confirmDropdown(dropdown)
     }
 
     function testDropdownFocus() {
@@ -160,14 +181,10 @@ ShellRoot {
       var nextIndices = [panel.frequencyCursorIndex, panel.marketCursorIndex, panel.startupCursorIndex]
       for (var i = 0; i < labels.length; i++) {
         var dropdown = root.find(panel, "label", labels[i])
-        mouseClick(dropdown, dropdown.width / 2, dropdown.height - Style.spacing.controlHeight / 2)
-        wait(30)
-        root.check(dropdown.popupOpen, labels[i] + " did not open on click")
+        openDropdown(dropdown)
         root.check(root.find(window.contentItem, "readOnly", false) === null,
           labels[i] + " opened an editable text field")
-        keyClick(Qt.Key_Return)
-        wait(30)
-        root.check(!dropdown.popupOpen, labels[i] + " did not close after selection")
+        confirmDropdown(dropdown)
         keyClick(Qt.Key_Down)
         root.check(panel.cursorIndex === nextIndices[i], "Down did not leave " + labels[i])
         root.check(!dropdown.popupOpen, "Down reopened " + labels[i])
@@ -177,64 +194,48 @@ ShellRoot {
     function testDropdownValues() {
       var panel = loader.item
       var frequency = root.find(panel, "label", "Frequency")
-      mouseClick(frequency, frequency.width / 2, frequency.height - Style.spacing.controlHeight / 2)
-      wait(30)
-      for (var i = 0; i < 3; i++) keyClick(Qt.Key_Up)
-      keyClick(Qt.Key_Return)
-      wait(30)
+      choose(frequency, -3)
       root.check(service.intervalMinutes === 60 && frequency.currentLabel() === "Hourly",
         "Frequency selection was not applied")
       service.intervalMinutes = 75
-      root.check(frequency.value === "75" && frequency.currentLabel() === "Custom (75 min)",
+      root.check(frequency.options.length === panel.frequencyPresets.length + 1
+        && frequency.value === "75" && frequency.currentLabel() === "Custom (75 min)",
         "Frequency did not list an interval set outside the panel")
-      mouseClick(frequency, frequency.width / 2, frequency.height - Style.spacing.controlHeight / 2)
-      wait(30)
-      keyClick(Qt.Key_Up)
-      keyClick(Qt.Key_Return)
-      wait(30)
+      choose(frequency, -1)
       root.check(service.intervalMinutes === 43200 && frequency.currentLabel() === "Monthly (30 days)",
         "a preset did not replace the Custom interval")
       root.check(frequency.options.length === panel.frequencyPresets.length,
         "Custom stayed listed after a preset replaced it")
 
       service.intervalMinutes = 75
-      mouseClick(frequency, frequency.width / 2, frequency.height - Style.spacing.controlHeight / 2)
-      wait(30)
+      openDropdown(frequency)
       keyClick(Qt.Key_Up)
       keyClick(Qt.Key_Up)
       service.intervalMinutes = 90
-      wait(30)
+      wait(0)
       root.check(!frequency.popupOpen, "Frequency stayed open after the interval changed underneath it")
       panel.cursorIndex = panel.frequencyCursorIndex
       keyClick(Qt.Key_Return)
-      wait(30)
+      wait(0)
       root.check(service.intervalMinutes === 90 && frequency.popupOpen, "Enter saved a stale Frequency highlight")
       frequency.close()
-      wait(30)
+      wait(0)
       service.intervalMinutes = 0
       root.check(frequency.currentLabel() === "Manual only", "Frequency ignored a service interval change")
       service.intervalMinutes = 1440
 
       var region = root.find(panel, "label", "Region")
-      mouseClick(region, region.width / 2, region.height - Style.spacing.controlHeight / 2)
-      wait(30)
-      keyClick(Qt.Key_Down)
-      keyClick(Qt.Key_Return)
-      wait(30)
+      choose(region, 1)
       root.check(service.market === "en-GB", "Region selection was not applied")
       service.market = "en-CA"
       root.check(region.currentLabel() === "Canada", "Region ignored a service market change")
       service.market = "es-ES"
       root.check(region.currentLabel() === "Custom (es-ES)", "Region did not list a market set outside the panel")
-      mouseClick(region, region.width / 2, region.height - Style.spacing.controlHeight / 2)
-      wait(30)
-      keyClick(Qt.Key_Return)
-      wait(30)
+      choose(region, 0)
       root.check(service.market === "es-ES", "opening Region moved off a market set outside the panel")
-      mouseClick(region, region.width / 2, region.height - Style.spacing.controlHeight / 2)
-      wait(30)
+      openDropdown(region)
       service.market = "it-IT"
-      wait(30)
+      wait(0)
       root.check(!region.popupOpen, "Region stayed open after the market changed underneath it")
       service.market = "en-CA"
       root.check(region.options.length === panel.marketPresets.length,
@@ -249,50 +250,30 @@ ShellRoot {
       service.market = "en-US"
       service.rejectWrites = true
 
-      mouseClick(frequency, frequency.width / 2, frequency.height - Style.spacing.controlHeight / 2)
-      wait(30)
-      keyClick(Qt.Key_Down)
-      keyClick(Qt.Key_Return)
-      wait(30)
-      root.check(service.intervalMinutes === 1440 && frequency.currentLabel() === "Daily",
+      choose(frequency, 1)
+      root.check(service.lastAttempt === "10080" && service.intervalMinutes === 1440 && frequency.currentLabel() === "Daily",
         "a rejected preset remained selected")
 
       service.intervalMinutes = 75
-      mouseClick(frequency, frequency.width / 2, frequency.height - Style.spacing.controlHeight / 2)
-      wait(30)
-      keyClick(Qt.Key_Up)
-      keyClick(Qt.Key_Return)
-      wait(30)
-      root.check(service.intervalMinutes === 75 && frequency.currentLabel() === "Custom (75 min)",
+      choose(frequency, -1)
+      root.check(service.lastAttempt === "43200" && service.intervalMinutes === 75 && frequency.currentLabel() === "Custom (75 min)",
         "a rejected preset replaced the Custom interval")
 
-      mouseClick(region, region.width / 2, region.height - Style.spacing.controlHeight / 2)
-      wait(30)
-      keyClick(Qt.Key_Down)
-      keyClick(Qt.Key_Return)
-      wait(30)
-      root.check(service.market === "en-US" && region.currentLabel() === "United States",
+      choose(region, 1)
+      root.check(service.lastAttempt === "en-GB" && service.market === "en-US" && region.currentLabel() === "United States",
         "a rejected region remained selected")
       service.rejectWrites = false
 
       service.intervalMinutes = 1440
       service.market = "en-US"
       fakeShell.available = false
-      mouseClick(frequency, frequency.width / 2, frequency.height - Style.spacing.controlHeight / 2)
-      wait(30)
-      keyClick(Qt.Key_Down)
-      keyClick(Qt.Key_Return)
-      wait(30)
-      mouseClick(region, region.width / 2, region.height - Style.spacing.controlHeight / 2)
-      wait(30)
-      keyClick(Qt.Key_Down)
-      keyClick(Qt.Key_Return)
-      wait(30)
-      fakeShell.available = true
+      choose(frequency, 1)
+      choose(region, 1)
       root.check(service.intervalMinutes === 1440 && frequency.currentLabel() === "Daily",
         "Frequency kept a choice made while the service was unavailable")
       root.check(service.market === "en-US" && region.currentLabel() === "United States",
         "Region kept a choice made while the service was unavailable")
+      fakeShell.available = true
       service.intervalMinutes = 10080
       service.market = "en-CA"
       root.check(frequency.currentLabel() === "Weekly" && region.currentLabel() === "Canada",
@@ -301,13 +282,16 @@ ShellRoot {
 
     function testPhotoText() {
       var panel = loader.item
-      function shows(text) { return root.find(panel, "text", text) !== null }
+      function shows(text) {
+        var item = root.find(panel, "text", text)
+        return item && item.visible
+      }
       root.check(shows("Fresh Wallpaper") && shows("Waiting for the first wallpaper"),
         "the panel did not wait for the first wallpaper")
 
       // Bing titles every photo "Info" in regions such as Australia.
       service.currentWallpaper = ({title: "Info", copyright: "Campeche Beach, Brazil (© MaRabelo/Getty Images)"})
-      root.check(shows("Campeche Beach, Brazil") && shows("(© MaRabelo/Getty Images)") && !shows("Info"),
+      root.check(shows("Campeche Beach, Brazil") && shows("(© MaRabelo/Getty Images)") && !root.find(panel, "text", "Info"),
         "a photo without a title did not show its description")
       service.currentWallpaper = ({title: "Info", copyright: "A photo without a credit"})
       root.check(shows("Fresh Wallpaper") && shows("A photo without a credit"),
@@ -320,13 +304,16 @@ ShellRoot {
 
     function testPhotoRegion() {
       var panel = loader.item
-      function label(region) { return root.find(panel, "text", "BING DAILY  ·  " + region) }
+      function showsRegion(region) {
+        var label = root.find(panel, "text", "BING DAILY  ·  " + region)
+        return label && label.visible
+      }
       service.market = "en-GB"
-      root.check(label("en-GB") !== null, "the chosen region was not shown before the first wallpaper")
+      root.check(showsRegion("en-GB"), "the chosen region was not shown before the first wallpaper")
       service.currentWallpaper = ({market: "de-DE"})
-      root.check(label("de-DE") !== null, "the photo was labeled with another region")
+      root.check(showsRegion("de-DE"), "the photo was labeled with another region")
       service.hasExternalBackground = true
-      root.check(!label("de-DE").visible, "an outside background was labeled as a Bing photo")
+      root.check(!showsRegion("de-DE"), "an outside background was labeled as a Bing photo")
       service.hasExternalBackground = false
       service.currentWallpaper = ({})
       service.market = "en-US"

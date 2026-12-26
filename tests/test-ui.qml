@@ -153,25 +153,6 @@ ShellRoot {
       if (panel.previewPlaceholderVisible) return
       stop()
 
-      fakeService.intervalMinutes = 75
-      settingsTimer.start()
-    }
-  }
-
-  Timer {
-    id: settingsTimer
-    interval: 50
-    repeat: false
-    onTriggered: {
-      var panel = panelLoader.item
-      var custom = panel.frequencyOptions[panel.frequencyOptions.length - 1]
-      if (panel.frequencyOptions.length !== panel.frequencyPresets.length + 1
-          || custom.value !== "75"
-          || custom.label !== "Custom (75 min)") {
-        root.fail("an interval set outside the panel was not listed")
-        return
-      }
-
       if (panel.nextChangeLabel() !== "") {
         root.fail("an unscheduled service showed a next change time")
         return
@@ -216,22 +197,6 @@ ShellRoot {
       panel.activateCursor()
       if (panel.cursorIndex !== panel.previousCursorIndex || fakeService.previousCalls !== 1) {
         root.fail("the Previous button did not restore the previous wallpaper")
-        return
-      }
-
-      fakeService.intervalMinutes = 1440
-      finishTimer.start()
-    }
-  }
-
-  Timer {
-    id: finishTimer
-    interval: 50
-    repeat: false
-    onTriggered: {
-      var panel = panelLoader.item
-      if (panel.frequencyOptions.length !== panel.frequencyPresets.length) {
-        root.fail("Custom stayed listed after a preset replaced it")
         return
       }
 

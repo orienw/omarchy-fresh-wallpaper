@@ -37,7 +37,7 @@ ln -s "$OMARCHY_ROOT/shell/Commons" "$IMPORT_ROOT/qs/Commons"
 TEST_IMAGE="$TEST_ROOT/preview #?%.svg"
 cp -- "$TEST_DIR/fixtures/preview.svg" "$TEST_IMAGE"
 
-output=$(
+if ! output=$(
   XDG_RUNTIME_DIR="$TEST_RUNTIME" \
   WAYLAND_DISPLAY="$SESSION_WAYLAND" \
   QT_QUICK_BACKEND=software \
@@ -48,14 +48,13 @@ output=$(
   FRESH_WALLPAPER_PROJECT_DIR="$PROJECT_DIR" \
   FRESH_WALLPAPER_TEST_IMAGE="$TEST_IMAGE" \
   FRESH_WALLPAPER_TEST_UNTRUSTED_IMAGE="file://$TEST_ROOT/untrusted.jpg" \
-    quickshell --no-color -p "$TEST_DIR/test-ui.qml" 2>&1
-)
-
-if ! grep -q "UI smoke tests passed" <<<"$output"; then
+    timeout 15 quickshell --no-color -p "$TEST_DIR/test-ui.qml" 2>&1
+); then
   printf '%s\n' "$output" >&2
   exit 1
 fi
-if grep -Eq 'WARN scene:|ERROR qml:|CRITICAL|Error loading image' <<<"$output"; then
+if ! grep -q "UI smoke tests passed" <<<"$output" \
+    || grep -Eq 'TEST FAILURE|WARN scene:|ERROR qml:|CRITICAL|Error loading image' <<<"$output"; then
   printf '%s\n' "$output" >&2
   exit 1
 fi
