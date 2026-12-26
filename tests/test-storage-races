@@ -64,6 +64,21 @@ chmod +x "$TEST_ROOT/bin/swap-tool"
 
 fetch() { "$HELPER" --background "$case_dir/background" "$@"; }
 
+# Seed a real Previous history once. Restore it at the same absolute paths
+# for every swap, with enough extra files to exercise pruning.
+case_dir="$TEST_ROOT/case"
+export XDG_STATE_HOME="$case_dir/state" XDG_CACHE_HOME="$case_dir/cache"
+export TEST_APPLY_LOG="$case_dir/applied"
+fetch >/dev/null
+fetch >/dev/null
+: >"$TEST_APPLY_LOG"
+for i in {1..8}; do
+  printf 'cached\n' >"$XDG_CACHE_HOME/omarchy/fresh-wallpaper/bing-extra-$i.jpg"
+done
+fetch --status >"$case_dir/expected"
+jq -e '.cached and .previousAvailable' "$case_dir/expected" >/dev/null
+mv "$case_dir" "$TEST_ROOT/seed"
+
 count=0
 for storage in state cache; do
   for ancestor in directory parent; do
@@ -74,17 +89,7 @@ for storage in state cache; do
         [[ $phase != read || $operation != previous ]] || continue
         [[ $phase != download-failure || ( $storage == cache && $operation == refresh ) ]] || continue
         name="$storage-$ancestor-$phase-$operation"
-        case_dir="$TEST_ROOT/$name"
-        export XDG_STATE_HOME="$case_dir/state" XDG_CACHE_HOME="$case_dir/cache"
-        export TEST_APPLY_LOG="$case_dir/applied"
-        mkdir -p "$case_dir"
-        fetch >/dev/null
-        fetch >/dev/null
-
-        # Pruning must also stay in the original cache after a swap.
-        for i in {1..8}; do
-          printf 'cached\n' >"$XDG_CACHE_HOME/omarchy/fresh-wallpaper/bing-extra-$i.jpg"
-        done
+        cp -a "$TEST_ROOT/seed" "$case_dir"
 
         export TEST_SWAP_DIRECTORY="$case_dir/$storage/omarchy/fresh-wallpaper"
         export TEST_SWAP_PATH="$TEST_SWAP_DIRECTORY"
@@ -111,10 +116,7 @@ for storage in state cache; do
         ln -s "$TEST_ROOT/bin/swap-tool" "$case_dir/bin/$tool"
         args=(--cache-limit 8)
         [[ $operation != previous ]] || args+=(--previous)
-        if [[ $phase == read ]]; then
-          args=(--status --background "$case_dir/background")
-          fetch "${args[@]}" >"$case_dir/expected"
-        fi
+        [[ $phase != read ]] || args=(--status)
         fixture=wallpaper.jpg
         archive=bing.json
         if [[ $phase == download-failure ]]; then
@@ -139,8 +141,9 @@ for storage in state cache; do
         fi
         if [[ $phase == open || $phase == cleanup || $phase == download-failure ]]; then
           [[ $result -ne 0 ]] || { printf '%s: the helper should have failed\n' "$name" >&2; exit 1; }
+          [[ ! -s $TEST_APPLY_LOG ]]
         elif [[ $phase == read ]]; then
-          [[ $result -eq 0 ]]
+          [[ $result -eq 0 && ! -s $TEST_APPLY_LOG ]]
           cmp -s "$case_dir/result" "$case_dir/expected"
         else
           [[ $result -eq 0 ]] || { cat "$case_dir/error" >&2; exit 1; }
@@ -149,9 +152,11 @@ for storage in state cache; do
             saved_state="$TEST_SWAP_PATH.saved${TEST_SWAP_DIRECTORY#"$TEST_SWAP_PATH"}"
           fi
           cmp -s "$case_dir/result" "$saved_state/current.json"
+          [[ $(cat "$TEST_APPLY_LOG") == "$(jq -er .path "$case_dir/result")" ]]
         fi
         saved_directory="$TEST_SWAP_PATH.saved${TEST_SWAP_DIRECTORY#"$TEST_SWAP_PATH"}"
         [[ -z $(find "$saved_directory" -name '*.tmp.*' -o -name '.download.*') ]]
+        rm -rf -- "$case_dir"
         count=$((count + 1))
       done
     done
