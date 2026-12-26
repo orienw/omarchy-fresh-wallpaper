@@ -209,10 +209,16 @@ tests/test-jpeg-limits
 
 To run a single service scenario, use its name, for example `tests/test-service frequency` or `tests/test-service settings`.
 
-From an active, unlocked Omarchy Wayland session, smoke-test the real panel and bar widget types. The panel stays closed and no settings are changed:
+Smoke-test the real panel and bar widget types from an unlocked Omarchy Wayland session. The panel stays closed and no settings are changed:
 
 ```sh
 tests/test-ui
+```
+
+On a headless machine with Sway installed, run the same smoke test on a private display. This needs permission to create Unix sockets. If your sandbox blocks them, request permission for this command.
+
+```sh
+scripts/smoke-headless
 ```
 
 Probe the live Bing source without changing the wallpaper:
