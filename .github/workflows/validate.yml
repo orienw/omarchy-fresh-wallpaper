@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         omarchy: [v4.0.6, v4.6.3]
-    container: archlinux@sha256:aecf5b39bd3139a951090dfb3d940f9317e4c5fca038c65fb49ac03910f7133e
+    container: archlinux@sha256:4d20337386fe97f8da4f9815250ea19adbb813db31a8e2cf47d9c8dceefd6c7b # base, 2026-12-22
 
     steps:
       - name: Install test dependencies
