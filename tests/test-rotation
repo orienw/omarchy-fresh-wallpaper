@@ -6,61 +6,42 @@ source "$(dirname "${BASH_SOURCE[0]}")/fetch-setup"
 
 use_case rotation
 
-first=$(fetch)
-jq -e '.provider == "bing" and .market == "en-US" and .applied == true' >/dev/null <<<"$first"
-jq -e '.imageUrl | endswith("_UHD.jpg")' >/dev/null <<<"$first"
-first_urlbase=$(jq -r '.urlbase' <<<"$first")
-first_path=$(jq -r '.path' <<<"$first")
-[[ -f $first_path ]]
-[[ $(jq -r '.urlbase' "$XDG_STATE_HOME/omarchy/fresh-wallpaper/current.json") == "$first_urlbase" ]]
-
-second=$(fetch)
-second_urlbase=$(jq -r '.urlbase' <<<"$second")
-[[ $second_urlbase != "$first_urlbase" ]]
-[[ $(wc -l <"$TEST_APPLY_LOG") -eq 2 ]]
-
-dry_run=$(fetch --no-apply)
-jq -e '.applied == false' >/dev/null <<<"$dry_run"
-[[ $(wc -l <"$TEST_APPLY_LOG") -eq 2 ]]
-
-third=$(fetch)
-third_urlbase=$(jq -r '.urlbase' <<<"$third")
-[[ $third_urlbase != "$first_urlbase" && $third_urlbase != "$second_urlbase" ]]
-[[ $(jq 'length' "$XDG_STATE_HOME/omarchy/fresh-wallpaper/history.json") -eq 3 ]]
-
-fourth=$(fetch)
-fourth_urlbase=$(jq -r '.urlbase' <<<"$fourth")
-[[ $fourth_urlbase != "$third_urlbase" ]]
-[[ $(wc -l <"$TEST_APPLY_LOG") -eq 4 ]]
-
-if fetch --provider unknown >/dev/null 2>&1; then
-  printf 'unsupported provider unexpectedly succeeded\n' >&2
-  exit 1
-fi
-
-use_case single-image
-export TEST_BING_FIXTURE=bing-single.json
-only=$(fetch)
-only_again=$(fetch)
-[[ $(jq -r '.urlbase' <<<"$only") == "$(jq -r '.urlbase' <<<"$only_again")" ]]
-[[ $(wc -l <"$TEST_APPLY_LOG") -eq 2 ]]
-
-use_case full-passes
+state_dir="$XDG_STATE_HOME/omarchy/fresh-wallpaper"
 previous=""
 for pass in 1 2 3; do
   seen=()
-  for pick in 1 2 3; do
-    result=$(ordered_fetch)
-    selected=$(jq -r '.urlbase' <<<"$result")
+  for step in 1 2 3; do
+    # Exercise real shuffling, then force repeats if the pass fails to reset.
+    if (( pass == 1 )); then result=$(fetch); else result=$(ordered_fetch); fi
+    jq -e '.provider == "bing" and .market == "en-US" and .applied == true
+      and (.imageUrl | endswith("_UHD.jpg"))' >/dev/null <<<"$result"
+    selected=$(jq -er '.urlbase' <<<"$result")
     [[ $selected != "$previous" ]]
     seen+=("$selected")
     previous=$selected
+    [[ -f $(jq -er .path <<<"$result") ]]
+    jq -e --argjson result "$result" '. == $result' "$state_dir/current.json" >/dev/null
+    [[ $(wc -l <"$TEST_APPLY_LOG") -eq $((3 * (pass - 1) + step)) ]]
+
+    if (( pass == 1 && step == 2 )); then
+      # Probing the last unseen image must not consume it or change Previous.
+      before=$(sha256sum "$state_dir"/*.json "$TEST_APPLY_LOG")
+      dry_run=$(fetch --no-apply)
+      jq -e '.applied == false' >/dev/null <<<"$dry_run"
+      [[ $(sha256sum "$state_dir"/*.json "$TEST_APPLY_LOG") == "$before" ]]
+    fi
   done
   if [[ $(printf '%s\n' "${seen[@]}" | sort -u | wc -l) -ne 3 ]]; then
     printf 'shuffle pass %s repeated an image before exhausting the archive\n' "$pass" >&2
     exit 1
   fi
+  [[ $(jq 'length' "$state_dir/history.json") -eq 3 ]]
 done
+
+if fetch --provider unknown >/dev/null 2>&1; then
+  printf 'unsupported provider unexpectedly succeeded\n' >&2
+  exit 1
+fi
 
 # Bing gives the same photo a new suffix in each region.
 use_case region-switch
@@ -91,6 +72,9 @@ jq -cn '{images: [range(1;18) | {startdate: ((20260800 + .) | tostring),
   urlbase: ("/th?id=OHR." + (if . == 17 then "ZNewest" else "A" + tostring end))}]}' >"$TEST_BING_FIXTURE"
 result=$(ordered_fetch)
 [[ $(jq -r .urlbase <<<"$result") == *ZNewest ]]
+# The oldest of 17 photos falls outside the 16-photo window.
+result=$(TEST_SHUF_INDEX=16 ordered_fetch)
+[[ $(jq -r .urlbase <<<"$result") == "/th?id=OHR.A2" ]]
 
 use_case malformed-archive
 export TEST_BING_OLDER_FIXTURE=bing-malformed.json
@@ -110,10 +94,10 @@ printf '{"images":{}}\n' >"$concatenated"
 cat -- "$TEST_FIXTURE_DIR/bing-older.json" >>"$concatenated"
 export TEST_BING_OLDER_FIXTURE=$concatenated
 for pick in 1 2 3; do
-  result=$(fetch)
+  result=$(TEST_SHUF_INDEX=8 ordered_fetch)
   jq -e '.urlbase | test("OlderWallpaper") | not' >/dev/null <<<"$result"
 done
-printf '["/th?id=OHR.FirstWallpaper_EN-US0000000001"]\n["/th?id=OHR.Unrelated"]\n' \
+printf '["/th?id=OHR.Unrelated1"]\n["/th?id=OHR.Unrelated2"]\n' \
   >"$XDG_STATE_HOME/omarchy/fresh-wallpaper/history.json"
 fetch >/dev/null
 jq -se 'length == 1 and (.[0] | length) == 1' "$XDG_STATE_HOME/omarchy/fresh-wallpaper/history.json" >/dev/null
@@ -137,7 +121,7 @@ fi
 [[ $(jq 'length' "$XDG_STATE_HOME/omarchy/fresh-wallpaper/history.json") -eq 9 ]]
 
 export TEST_FAIL_OLDER_ARCHIVE=1
-newest_only=$(fetch --no-apply)
+newest_only=$(TEST_SHUF_INDEX=8 ordered_fetch --no-apply)
 jq -e '.urlbase | test("OlderWallpaper") | not' >/dev/null <<<"$newest_only"
 
 printf 'rotation tests passed\n'

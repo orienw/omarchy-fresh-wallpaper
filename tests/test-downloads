@@ -64,9 +64,13 @@ marked_before_apply() {
 use_case apply-mtime
 export TEST_BING_FIXTURE=bing-single.json
 export TEST_APPLY_MTIME_LOG="$TEST_TMP/apply-mtime/mtime.log"
-applied=$(fetch | jq -r '.path')
+only=$(fetch)
+applied=$(jq -er .path <<<"$only")
 backdate "$applied"
-[[ $(fetch | jq -r '.path') == "$applied" ]]
+again=$(fetch)
+jq -e --argjson only "$only" '.path == $only.path and .urlbase == $only.urlbase' >/dev/null <<<"$again"
+[[ $(wc -l <"$TEST_APPLY_LOG") -eq 2 ]]
+[[ $(jq length "$XDG_STATE_HOME/omarchy/fresh-wallpaper/recent.json") -eq 1 ]]
 marked_before_apply "$applied" 'A change'
 unset TEST_BING_FIXTURE
 picks=()
